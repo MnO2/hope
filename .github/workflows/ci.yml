@@ -21,7 +21,7 @@ jobs:
         # x86-64 Linux and AArch64 macOS.
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install the stable toolchain
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -38,7 +38,7 @@ jobs:
     name: Rust 1.74 (minimum supported version)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install 1.74 --profile minimal
       - run: cargo +1.74 test --release
 
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - run: cargo +nightly miri test --test miri_smoke
 
@@ -55,7 +55,7 @@ jobs:
     name: Lean proofs and Rust-to-Lean replay
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install elan (the Lean toolchain manager)
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
