@@ -1,4 +1,10 @@
+# Build output (Rust, the C++ benchmark driver, the third-party checkout).
 /target
+# Lean build output.
 /lean/.lake
+# Benchmark key files; rebuilt by scripts/prepare_data.sh.
 /data
+# This is a library with no dependencies.
 Cargo.lock
+
+.DS_Store

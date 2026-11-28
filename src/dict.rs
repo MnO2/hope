@@ -58,18 +58,34 @@ impl fmt::Display for DictError {
             DictError::Empty => write!(f, "dictionary has no intervals"),
             DictError::FirstBoundary => write!(f, "first boundary must be the single byte 0x00"),
             DictError::BoundaryLength { index } => {
-                write!(f, "boundary {index} is empty or longer than {MAX_BOUNDARY_LEN} bytes")
+                write!(
+                    f,
+                    "boundary {index} is empty or longer than {MAX_BOUNDARY_LEN} bytes"
+                )
             }
-            DictError::SymbolLength { index } => write!(f, "symbol length of interval {index} is out of range"),
+            DictError::SymbolLength { index } => {
+                write!(f, "symbol length of interval {index} is out of range")
+            }
             DictError::BoundaryOrder { index } => {
-                write!(f, "boundaries {index} and {} are not strictly increasing", index + 1)
+                write!(
+                    f,
+                    "boundaries {index} and {} are not strictly increasing",
+                    index + 1
+                )
             }
             DictError::SymbolNotCommonPrefix { index } => {
-                write!(f, "symbol of interval {index} is not a prefix of every key in the interval")
+                write!(
+                    f,
+                    "symbol of interval {index} is not a prefix of every key in the interval"
+                )
             }
             DictError::ZeroCode { index } => write!(f, "code of interval {index} has no 1 bit"),
             DictError::CodeOrder { index } => {
-                write!(f, "codes {index} and {} are not strictly increasing and prefix-free", index + 1)
+                write!(
+                    f,
+                    "codes {index} and {} are not strictly increasing and prefix-free",
+                    index + 1
+                )
             }
             DictError::Malformed(what) => write!(f, "malformed dictionary: {what}"),
         }
@@ -146,34 +162,39 @@ impl Dictionary {
         &self.layout
     }
 
-    /// Number of intervals.
+    /// Number of intervals (never zero).
     #[allow(clippy::len_without_is_empty)]
     #[inline]
     pub fn len(&self) -> usize {
         self.codes.len()
     }
 
-    /// Left boundary of interval `i`.
+    /// Left boundary of interval `i`. Panics if `i >= self.len()`.
     #[inline]
     pub fn boundary(&self, i: usize) -> &[u8] {
         self.layout.boundary(i)
     }
 
     /// Symbol of interval `i`: the bytes a key in that interval gives up.
+    /// Panics if `i >= self.len()`.
     #[inline]
     pub fn symbol(&self, i: usize) -> &[u8] {
         &self.layout.boundary(i)[..self.layout.sym_len[i] as usize]
     }
 
-    /// Code of interval `i`.
+    /// Code of interval `i`. Panics if `i >= self.len()`.
     #[inline]
     pub fn code(&self, i: usize) -> Code {
         self.codes[i]
     }
 
-    /// Interval `i`.
+    /// Interval `i`. Panics if `i >= self.len()`.
     pub fn interval(&self, i: usize) -> Interval<'_> {
-        Interval { boundary: self.boundary(i), symbol: self.symbol(i), code: self.code(i) }
+        Interval {
+            boundary: self.boundary(i),
+            symbol: self.symbol(i),
+            code: self.code(i),
+        }
     }
 
     /// All intervals in key order.
@@ -249,6 +270,7 @@ impl Dictionary {
     /// `<= key`. Binary search over the boundaries.
     ///
     /// # Panics
+    ///
     /// Panics if `key` is empty (the empty key has no interval; it encodes to
     /// the empty string).
     pub fn lookup(&self, key: &[u8]) -> usize {
@@ -289,8 +311,20 @@ impl Dictionary {
         out
     }
 
-    /// Serializes the dictionary. The format is little-endian, versioned and
-    /// self-contained; see [`Dictionary::from_bytes`].
+    /// Serializes the dictionary into a self-contained, versioned format that
+    /// [`Dictionary::from_bytes`] reads back.
+    ///
+    /// Layout, for `n` intervals whose boundaries total `m` bytes (integers
+    /// are little-endian):
+    ///
+    /// ```text
+    /// "HOPE"  version: u8 = 1  reserved: [u8; 3]  n: u32  m: u32
+    /// n × u8    boundary lengths
+    /// n × u8    symbol lengths
+    /// n × u8    code lengths in bits
+    /// n × u32   code bits, right-aligned
+    /// m bytes   the boundaries, concatenated in key order
+    /// ```
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.len();
         let mut out = Vec::with_capacity(HEADER_LEN + n * 7 + self.layout.blob.len());
@@ -346,16 +380,23 @@ impl Dictionary {
             offs.push(total as u32);
         }
         if total != blob_len as u64 {
-            return Err(DictError::Malformed("boundary lengths do not cover the data"));
+            return Err(DictError::Malformed(
+                "boundary lengths do not cover the data",
+            ));
         }
         let mut codes = Vec::with_capacity(n);
         for i in 0..n {
             let bits = u32::from_le_bytes(code_bits[4 * i..4 * i + 4].try_into().unwrap());
-            let code = Code::new(bits, code_len[i] as u32).ok_or(DictError::Malformed("invalid code word"))?;
+            let code = Code::new(bits, code_len[i] as u32)
+                .ok_or(DictError::Malformed("invalid code word"))?;
             codes.push(code);
         }
         let dict = Dictionary {
-            layout: Layout { blob: blob.to_vec(), offs, sym_len: sym_len.to_vec() },
+            layout: Layout {
+                blob: blob.to_vec(),
+                offs,
+                sym_len: sym_len.to_vec(),
+            },
             codes,
         };
         dict.validate()?;

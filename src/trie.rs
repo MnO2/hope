@@ -77,7 +77,10 @@ impl Trie {
             while i < n && layout.boundary(i) < &[c0 as u8][..] {
                 i += 1;
             }
-            assert!(i < n && layout.boundary(i) == [c0 as u8], "every one-byte string must be a boundary");
+            assert!(
+                i < n && layout.boundary(i) == [c0 as u8],
+                "every one-byte string must be a boundary"
+            );
             t.single[c0] = i as u32;
             i += 1;
             for c1 in 0..256usize {
@@ -109,7 +112,11 @@ impl Trie {
         let first_b = layout.boundary(lo);
         let last_b = layout.boundary(hi - 1);
         // Sorted, so what the first and last share is shared by all.
-        let skip = first_b[d..].iter().zip(&last_b[d..]).take_while(|(a, b)| a == b).count();
+        let skip = first_b[d..]
+            .iter()
+            .zip(&last_b[d..])
+            .take_while(|(a, b)| a == b)
+            .count();
         let d = d + skip;
         let has_term = first_b.len() == d;
         let first = lo + has_term as usize;
@@ -198,7 +205,11 @@ impl Trie {
             }
             if hit == 0 {
                 // Between two children: the answer is the end of the one before.
-                return if below == 0 { node.eok as usize } else { self.nodes[(node.child_base + below - 1) as usize].last as usize };
+                return if below == 0 {
+                    node.eok as usize
+                } else {
+                    self.nodes[(node.child_base + below - 1) as usize].last as usize
+                };
             }
             node = &self.nodes[(node.child_base + below) as usize];
             d += 1;
@@ -230,7 +241,9 @@ mod tests {
 
     fn random_string(rng: &mut Rng, alphabet: &[u8], max_len: usize) -> Vec<u8> {
         let len = 1 + (rng.next() as usize % max_len);
-        (0..len).map(|_| alphabet[rng.next() as usize % alphabet.len()]).collect()
+        (0..len)
+            .map(|_| alphabet[rng.next() as usize % alphabet.len()])
+            .collect()
     }
 
     #[test]
@@ -241,7 +254,9 @@ mod tests {
             let alphabet = alphabets[round % alphabets.len()];
             let nsym = 1 + rng.next() as usize % 200;
             let max_len = 1 + round % 7;
-            let symbols: Vec<Vec<u8>> = (0..nsym).map(|_| random_string(&mut rng, alphabet, max_len)).collect();
+            let symbols: Vec<Vec<u8>> = (0..nsym)
+                .map(|_| random_string(&mut rng, alphabet, max_len))
+                .collect();
             let layout = Layout::from_symbols(&symbols);
             let trie = Trie::build(&layout);
             // Every boundary, its neighbours, and random probes.

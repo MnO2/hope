@@ -20,7 +20,11 @@ impl Layout {
     pub(crate) fn with_capacity(n: usize, bytes: usize) -> Layout {
         let mut offs = Vec::with_capacity(n + 1);
         offs.push(0);
-        Layout { blob: Vec::with_capacity(bytes), offs, sym_len: Vec::with_capacity(n) }
+        Layout {
+            blob: Vec::with_capacity(bytes),
+            offs,
+            sym_len: Vec::with_capacity(n),
+        }
     }
 
     #[inline]
@@ -112,7 +116,10 @@ pub(crate) fn boundaries_from_symbols<S: AsRef<[u8]>>(symbols: &[S]) -> Vec<Vec<
     }
     for s in symbols {
         let s = s.as_ref();
-        assert!(!s.is_empty() && s.len() <= MAX_BOUNDARY_LEN, "symbol length out of range");
+        assert!(
+            !s.is_empty() && s.len() <= MAX_BOUNDARY_LEN,
+            "symbol length out of range"
+        );
         bounds.push(s.to_vec());
         if let Some(succ) = prefix_succ(s) {
             bounds.push(succ);
@@ -222,7 +229,11 @@ mod tests {
                     None => true,
                     Some(t) => next.as_slice() <= t.as_slice(),
                 };
-                assert_eq!(le_prefix_succ(next, sym), expect, "next={next:?} sym={sym:?}");
+                assert_eq!(
+                    le_prefix_succ(next, sym),
+                    expect,
+                    "next={next:?} sym={sym:?}"
+                );
             }
         }
     }

@@ -25,6 +25,35 @@
 //! assert_eq!(hope.decode(&a).unwrap(), b"com.example/about");
 //! ```
 //!
+//! ## Using it
+//!
+//! Build the dictionary once from a sample of the keys, then encode every key
+//! and every query bound with the same [`Hope`]; encodings made with
+//! different dictionaries cannot be compared with each other. The hot path is
+//! [`Hope::encode_into`], which appends to a buffer owned by the caller and
+//! returns the exact length in bits:
+//!
+//! ```
+//! use hope::{Hope, Scheme};
+//!
+//! let samples = ["com.example/index", "com.example/about", "org.sample/home"];
+//! let hope = Hope::builder(Scheme::ThreeGrams)
+//!     .dict_size_limit(4096)
+//!     .build(&samples)
+//!     .unwrap();
+//!
+//! let mut buf = Vec::new();
+//! for key in ["com.example/a", "com.example/b", "never seen before"] {
+//!     buf.clear();
+//!     let bits = hope.encode_into(key.as_bytes(), &mut buf);
+//!     assert_eq!(buf.len(), bits.div_ceil(8));
+//! }
+//!
+//! // The dictionary can be stored and loaded again; it is validated on load.
+//! let restored = Hope::from_bytes(&hope.to_bytes()).unwrap();
+//! assert_eq!(restored.encode(b"com.example/a"), hope.encode(b"com.example/a"));
+//! ```
+//!
 //! ## How it works
 //!
 //! All possible keys are laid out on a line in sorted order and the line is
@@ -60,10 +89,27 @@
 //! Rust twin of that checker and runs on every dictionary this crate builds
 //! or loads. The fast lookup structures and bit packing are not proved; they
 //! are tested against the reference encoder ([`Dictionary::encode_reference`])
-//! and against the Lean model itself. See the README for details.
+//! and against the Lean model itself. The [README] describes the three layers
+//! in detail.
+//!
+//! ## Limits
+//!
+//! * A boundary (and therefore a symbol) is at most 255 bytes, a code at most
+//!   [`MAX_CODE_LEN`] bits, a dictionary at most [`MAX_DICT_SIZE`] intervals.
+//! * An encoded key is at most four times as long as the key
+//!   ([`Hope::max_encoded_len`] gives the bound for a particular dictionary).
+//! * [`Hope::decode`] inverts [`Hope::encode`], but it does not tell encoder
+//!   output apart from other sequences of code words.
+//!
+//! [README]: https://github.com/MnO2/hope#readme
 
 #![warn(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]
+
+/// Compiles and runs the Rust code blocks of the README as doc tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 mod code;
 mod decode;
@@ -105,8 +151,14 @@ pub enum Scheme {
 
 impl Scheme {
     /// All schemes, in the order of the paper.
-    pub const ALL: [Scheme; 6] =
-        [Scheme::SingleChar, Scheme::DoubleChar, Scheme::ThreeGrams, Scheme::FourGrams, Scheme::Alm, Scheme::AlmImproved];
+    pub const ALL: [Scheme; 6] = [
+        Scheme::SingleChar,
+        Scheme::DoubleChar,
+        Scheme::ThreeGrams,
+        Scheme::FourGrams,
+        Scheme::Alm,
+        Scheme::AlmImproved,
+    ];
 
     /// A short name, e.g. `"3-Grams"`.
     pub fn name(self) -> &'static str {
@@ -144,7 +196,10 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BuildError::SizeLimit { limit } => {
-                write!(f, "dictionary size limit {limit} is outside 256..={MAX_DICT_SIZE}")
+                write!(
+                    f,
+                    "dictionary size limit {limit} is outside 256..={MAX_DICT_SIZE}"
+                )
             }
             BuildError::Invalid(e) => write!(f, "built dictionary is invalid: {e}"),
         }
@@ -176,8 +231,17 @@ impl HopeBuilder {
     /// for the variable-interval schemes).
     pub fn new(scheme: Scheme) -> HopeBuilder {
         // ALM's fixed-length codes are 16 bits for up to 65 535 intervals.
-        let limit = if scheme == Scheme::Alm { (1 << 16) - 1 } else { 1 << 16 };
-        HopeBuilder { scheme, limit, max_symbol_len: 32, max_stat_bytes: 4 << 20 }
+        let limit = if scheme == Scheme::Alm {
+            (1 << 16) - 1
+        } else {
+            1 << 16
+        };
+        HopeBuilder {
+            scheme,
+            limit,
+            max_symbol_len: 32,
+            max_stat_bytes: 4 << 20,
+        }
     }
 
     /// Maximum number of dictionary intervals for `ThreeGrams`, `FourGrams`,
@@ -220,7 +284,12 @@ impl HopeBuilder {
                 let symbols = match self.scheme {
                     Scheme::ThreeGrams => select::select_ngrams(samples, 3, self.limit),
                     Scheme::FourGrams => select::select_ngrams(samples, 4, self.limit),
-                    _ => select::select_alm(samples, self.limit, self.max_symbol_len, self.max_stat_bytes),
+                    _ => select::select_alm(
+                        samples,
+                        self.limit,
+                        self.max_symbol_len,
+                        self.max_stat_bytes,
+                    ),
                 };
                 let layout = Layout::from_symbols(&symbols);
                 let trie = Trie::build(&layout);
@@ -254,7 +323,10 @@ pub struct Hope {
 
 impl fmt::Debug for Hope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Hope").field("intervals", &self.dict.len()).field("max_code_len", &self.max_code_len).finish()
+        f.debug_struct("Hope")
+            .field("intervals", &self.dict.len())
+            .field("max_code_len", &self.max_code_len)
+            .finish()
     }
 }
 
@@ -267,7 +339,8 @@ impl Hope {
         HopeBuilder::new(scheme)
     }
 
-    /// Wraps a dictionary, validating it first.
+    /// Wraps a dictionary, validating it first. This is the way to use a
+    /// dictionary assembled by hand with [`Dictionary::from_intervals`].
     pub fn from_dictionary(dict: Dictionary) -> Result<Hope, DictError> {
         dict.validate()?;
         Ok(Hope::assemble(dict, None))
@@ -301,11 +374,20 @@ impl Hope {
             Fast::Double((0..n).map(entry).collect())
         } else {
             let trie = trie.unwrap_or_else(|| Trie::build(layout));
-            Fast::Trie { trie, sym_len: layout.sym_len.clone().into_boxed_slice(), entries: (0..n).map(entry).collect() }
+            Fast::Trie {
+                trie,
+                sym_len: layout.sym_len.clone().into_boxed_slice(),
+                entries: (0..n).map(entry).collect(),
+            }
         };
         let dec = DecodeTable::build(&dict);
         let max_code_len = dict.max_code_len() as usize;
-        Hope { dict, fast, dec, max_code_len }
+        Hope {
+            dict,
+            fast,
+            dec,
+            max_code_len,
+        }
     }
 
     /// The dictionary behind this encoder.
@@ -359,15 +441,27 @@ impl Hope {
         }
     }
 
-    /// Decodes a key produced by [`Hope::encode`].
+    /// Decodes a key produced by [`Hope::encode`] (or [`Hope::encode_into`]):
+    /// `decode(&encode(key))` is always `Ok(key)`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `encoded` is not a sequence of code words of this
+    /// dictionary followed by fewer than eight zero bits. Input that passes
+    /// this test decodes to *some* key even if the encoder would have split
+    /// that key differently, so this is not an integrity check.
     pub fn decode(&self, encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
         let mut out = Vec::with_capacity(encoded.len() * 2);
         self.decode_into(encoded, &mut out)?;
         Ok(out)
     }
 
-    /// Decodes `encoded`, appending the original key to `out`. On error `out`
-    /// may hold a partial result.
+    /// Decodes `encoded`, appending the original key to `out`. Reusing `out`
+    /// across calls avoids allocation.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Hope::decode`]. On error `out` may hold a partial result.
     pub fn decode_into(&self, encoded: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
         self.dec.decode(encoded, out)
     }
@@ -376,7 +470,8 @@ impl Hope {
     /// tables).
     pub fn memory_usage(&self) -> usize {
         let layout = self.dict.layout();
-        let dict = layout.blob.len() + layout.offs.len() * 4 + layout.sym_len.len() + self.dict.len() * 8;
+        let dict =
+            layout.blob.len() + layout.offs.len() * 4 + layout.sym_len.len() + self.dict.len() * 8;
         dict + self.fast.memory_usage() + self.dec.memory_usage()
     }
 

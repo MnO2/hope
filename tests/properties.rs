@@ -22,10 +22,11 @@ impl Rng {
 }
 
 const WORDS: &[&str] = &[
-    "the", "there", "then", "thin", "ing", "ion", "tion", "http://", "https://", "www.", ".com", ".org", ".net", "/index", ".html",
-    "user", "admin", "mail", "@", "gmail", "yahoo", "example", "com.", "org.", "wiki", "pedia", "a", "an", "and", "of", "in", "to",
-    "data", "base", "key", "value", "store", "tree", "trie", "hash", "sort", "0", "1", "2", "2020", "2026", "_", "-", "/", ".", "?id=",
-    "Alice", "Bob", "Carol", "Zürich", "東京", "naïve",
+    "the", "there", "then", "thin", "ing", "ion", "tion", "http://", "https://", "www.", ".com",
+    ".org", ".net", "/index", ".html", "user", "admin", "mail", "@", "gmail", "yahoo", "example",
+    "com.", "org.", "wiki", "pedia", "a", "an", "and", "of", "in", "to", "data", "base", "key",
+    "value", "store", "tree", "trie", "hash", "sort", "0", "1", "2", "2020", "2026", "_", "-", "/",
+    ".", "?id=", "Alice", "Bob", "Carol", "Zürich", "東京", "naïve",
 ];
 
 /// Keys that look like the data a dictionary is trained on.
@@ -47,7 +48,13 @@ fn wordy_keys(rng: &mut Rng, n: usize) -> Vec<Vec<u8>> {
 fn nasty_keys(rng: &mut Rng, hope: &Hope, n: usize) -> Vec<Vec<u8>> {
     let dict = hope.dictionary();
     let alphabets: [&[u8]; 4] = [&[0], &[0, 1], &[0, 255], &[254, 255, 0, 97]];
-    let mut keys: Vec<Vec<u8>> = vec![vec![], vec![0], vec![255], vec![0, 0], vec![255, 255, 255, 255, 255]];
+    let mut keys: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![0],
+        vec![255],
+        vec![0, 0],
+        vec![255, 255, 255, 255, 255],
+    ];
     for _ in 0..n {
         match rng.below(4) {
             0 => {
@@ -90,7 +97,10 @@ fn nasty_keys(rng: &mut Rng, hope: &Hope, n: usize) -> Vec<Vec<u8>> {
 }
 
 fn build(scheme: Scheme, limit: usize, samples: &[Vec<u8>]) -> Hope {
-    Hope::builder(scheme).dict_size_limit(limit).build(samples).unwrap()
+    Hope::builder(scheme)
+        .dict_size_limit(limit)
+        .build(samples)
+        .unwrap()
 }
 
 fn check_keys(hope: &Hope, keys: &mut Vec<Vec<u8>>, what: &str) {
@@ -102,20 +112,36 @@ fn check_keys(hope: &Hope, keys: &mut Vec<Vec<u8>>, what: &str) {
     for key in keys.iter() {
         let enc = hope.encode(key);
         // fast == reference
-        assert_eq!(enc, dict.encode_reference(key), "{what}: fast/reference mismatch for {key:?}");
+        assert_eq!(
+            enc,
+            dict.encode_reference(key),
+            "{what}: fast/reference mismatch for {key:?}"
+        );
         // encode_into agrees and reports the exact bit length
         buf.clear();
         buf.extend_from_slice(b"prefix");
         let bits = hope.encode_into(key, &mut buf);
-        assert_eq!(&buf[6..], &enc[..], "{what}: encode_into mismatch for {key:?}");
-        assert_eq!(bits, dict.encode_bits(key).len(), "{what}: bit length for {key:?}");
+        assert_eq!(
+            &buf[6..],
+            &enc[..],
+            "{what}: encode_into mismatch for {key:?}"
+        );
+        assert_eq!(
+            bits,
+            dict.encode_bits(key).len(),
+            "{what}: bit length for {key:?}"
+        );
         assert!(enc.len() <= hope.max_encoded_len(key.len()));
         // strictly increasing (keys are sorted and distinct)
         if let Some(p) = &prev {
             assert!(p < &enc, "{what}: order broken before {key:?}");
         }
         // round trip
-        assert_eq!(&hope.decode(&enc).unwrap(), key, "{what}: round trip for {key:?}");
+        assert_eq!(
+            &hope.decode(&enc).unwrap(),
+            key,
+            "{what}: round trip for {key:?}"
+        );
         prev = Some(enc);
     }
 }
@@ -133,7 +159,11 @@ fn all_schemes_all_properties() {
             let what = format!("{scheme} limit {limit}");
             hope.dictionary().validate().unwrap();
             if !matches!(scheme, Scheme::SingleChar | Scheme::DoubleChar) {
-                assert!(hope.dictionary().len() <= limit, "{what}: {} intervals", hope.dictionary().len());
+                assert!(
+                    hope.dictionary().len() <= limit,
+                    "{what}: {} intervals",
+                    hope.dictionary().len()
+                );
             }
             let mut keys = wordy_keys(&mut rng, 3000);
             keys.extend(nasty_keys(&mut rng, &hope, 6000));
@@ -152,7 +182,11 @@ fn empty_and_tiny_samples() {
             let hope = Hope::builder(scheme).build(samples).unwrap();
             let mut keys = wordy_keys(&mut rng, 300);
             keys.extend(nasty_keys(&mut rng, &hope, 1500));
-            check_keys(&hope, &mut keys, &format!("{scheme} with {} samples", samples.len()));
+            check_keys(
+                &hope,
+                &mut keys,
+                &format!("{scheme} with {} samples", samples.len()),
+            );
         }
     }
 }
@@ -240,7 +274,9 @@ fn serialization_round_trip_and_rejection() {
 fn hand_made_dictionaries() {
     let c = |bits: u32, len: u32| Code::new(bits, len).unwrap();
     // 256 one-byte intervals with 9-bit codes i + 1.
-    let ok: Vec<(Vec<u8>, usize, Code)> = (0..256u32).map(|i| (vec![i as u8], 1, c(i + 1, 9))).collect();
+    let ok: Vec<(Vec<u8>, usize, Code)> = (0..256u32)
+        .map(|i| (vec![i as u8], 1, c(i + 1, 9)))
+        .collect();
     let dict = Dictionary::from_intervals(ok.clone()).unwrap();
     let hope = Hope::from_dictionary(dict).unwrap();
     assert_eq!(hope.encode(b"\x00"), vec![0b0000_0000, 0b1000_0000]);
@@ -249,37 +285,58 @@ fn hand_made_dictionaries() {
     // An all-zero code would make "a" and "a\0" collide after padding.
     let mut bad = ok.clone();
     bad[0].2 = c(0, 9);
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::ZeroCode { index: 0 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::ZeroCode { index: 0 }
+    );
 
     // A hole in the key space.
     let mut bad = ok.clone();
     bad.remove(100);
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 99 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::SymbolNotCommonPrefix { index: 99 }
+    );
 
     // Keys below the first boundary.
     let mut bad = ok.clone();
     bad.remove(0);
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::FirstBoundary);
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::FirstBoundary
+    );
 
     // Boundaries out of order: swapping two entries first shows up as a hole
     // (interval 6 would have to stretch to "\x08"), a repeated boundary as
     // an ordering error.
     let mut bad = ok.clone();
     bad.swap(7, 8);
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 6 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::SymbolNotCommonPrefix { index: 6 }
+    );
     let mut bad = ok.clone();
     bad[8].0 = vec![7];
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::BoundaryOrder { index: 7 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::BoundaryOrder { index: 7 }
+    );
 
     // Codes out of order.
     let mut bad = ok.clone();
     bad[8].2 = c(8, 9);
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::CodeOrder { index: 7 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::CodeOrder { index: 7 }
+    );
 
     // A code that is a prefix of the next one.
     let mut bad = ok.clone();
     bad[3].2 = c(0b0000_0010, 8); // prefix of 000000101 (= 5)
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::CodeOrder { index: 3 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::CodeOrder { index: 3 }
+    );
 
     // A symbol longer than what the interval shares: [a, b) with symbol "ab".
     let mut bad = ok.clone();
@@ -289,7 +346,10 @@ fn hand_made_dictionaries() {
     // The last interval must be closed off by an all-0xFF symbol.
     let mut bad = ok.clone();
     bad.pop();
-    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 254 });
+    assert_eq!(
+        Dictionary::from_intervals(bad).unwrap_err(),
+        DictError::SymbolNotCommonPrefix { index: 254 }
+    );
 }
 
 #[test]

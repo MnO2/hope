@@ -32,7 +32,10 @@ impl Code {
         if len < 32 && (bits >> len) != 0 {
             return None;
         }
-        Some(Code { bits, len: len as u8 })
+        Some(Code {
+            bits,
+            len: len as u8,
+        })
     }
 
     /// The code word, right-aligned.
@@ -193,7 +196,10 @@ pub(crate) fn codes_from_depths(depths: &[u32]) -> Option<Vec<Code>> {
     let mut out = Vec::with_capacity(depths.len());
     let mut code: u64 = 0;
     let mut prev = first;
-    out.push(Code { bits: 0, len: first as u8 });
+    out.push(Code {
+        bits: 0,
+        len: first as u8,
+    });
     for &d in rest {
         if d == 0 || d > MAX_CODE_LEN {
             return None;
@@ -211,7 +217,10 @@ pub(crate) fn codes_from_depths(depths: &[u32]) -> Option<Vec<Code>> {
         if code >> d != 0 {
             return None;
         }
-        out.push(Code { bits: code as u32, len: d as u8 });
+        out.push(Code {
+            bits: code as u32,
+            len: d as u8,
+        });
         prev = d;
     }
     if code + 1 != 1u64 << prev {
@@ -233,6 +242,10 @@ pub(crate) fn codes_from_depths(depths: &[u32]) -> Option<Vec<Code>> {
 /// [`MAX_CODE_LEN`], the weights are flattened (halved, rounding up) until it
 /// fits; this costs a little compression on extremely skewed inputs and never
 /// affects correctness.
+///
+/// # Panics
+///
+/// Panics if there are 2^30 or more weights.
 pub fn hu_tucker_codes(weights: &[u64]) -> Vec<Code> {
     let n = weights.len();
     if n == 0 {
@@ -261,13 +274,22 @@ pub fn hu_tucker_codes(weights: &[u64]) -> Vec<Code> {
 
 /// Fixed-length order-preserving codes for `n` symbols: symbol `i` gets the
 /// number `i + 1` written in `ceil(log2(n + 1))` bits, so no code is all zeros.
+///
+/// # Panics
+///
+/// Panics if `n` is `u32::MAX` or more.
 pub fn fixed_len_codes(n: usize) -> Vec<Code> {
     assert!(n < u32::MAX as usize, "too many symbols");
     if n == 0 {
         return Vec::new();
     }
     let len = (32 - (n as u32).leading_zeros()) as u8;
-    (0..n).map(|i| Code { bits: i as u32 + 1, len }).collect()
+    (0..n)
+        .map(|i| Code {
+            bits: i as u32 + 1,
+            len,
+        })
+        .collect()
 }
 
 /// Maps raw access counts to Hu-Tucker weights: frequencies are rescaled to a
@@ -275,7 +297,10 @@ pub fn fixed_len_codes(n: usize) -> Vec<Code> {
 /// still receive a (long) code and the tree depth stays bounded.
 pub(crate) fn weights_from_counts(counts: &[u64]) -> Vec<u64> {
     let total: u128 = counts.iter().map(|&c| c as u128).sum::<u128>().max(1);
-    counts.iter().map(|&c| (((c as u128) << 24) / total) as u64 + 1).collect()
+    counts
+        .iter()
+        .map(|&c| (((c as u128) << 24) / total) as u64 + 1)
+        .collect()
 }
 
 #[cfg(test)]
@@ -369,7 +394,9 @@ mod tests {
             w.push(next);
         }
         let codes = hu_tucker_codes(&w);
-        assert!(codes.iter().all(|c| c.len() <= MAX_CODE_LEN && c.bits() != 0));
+        assert!(codes
+            .iter()
+            .all(|c| c.len() <= MAX_CODE_LEN && c.bits() != 0));
         for p in codes.windows(2) {
             assert!(p[0].strictly_precedes(p[1]));
         }

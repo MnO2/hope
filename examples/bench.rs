@@ -59,7 +59,10 @@ fn main() {
     }
 
     let data = fs::read(&args[1]).expect("read keys file");
-    let mut keys: Vec<&[u8]> = data.split(|&b| b == b'\n').filter(|l| !l.is_empty()).collect();
+    let mut keys: Vec<&[u8]> = data
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+        .collect();
     // Random order: sorted input would flatter the branch predictor and caches.
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     for i in (1..keys.len()).rev() {
@@ -142,7 +145,8 @@ fn main() {
             let mut start = 0usize;
             for &end in &ends {
                 out.clear();
-                hope.decode_into(black_box(&encoded[start..end]), &mut out).unwrap();
+                hope.decode_into(black_box(&encoded[start..end]), &mut out)
+                    .unwrap();
                 start = end;
             }
             black_box(out.len());

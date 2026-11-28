@@ -38,7 +38,10 @@ fn main() {
         eprintln!("usage: gen_data <words-file> <out-dir> [count]");
         std::process::exit(2);
     }
-    let count: usize = args.get(3).map(|s| s.parse().expect("count")).unwrap_or(500_000);
+    let count: usize = args
+        .get(3)
+        .map(|s| s.parse().expect("count"))
+        .unwrap_or(500_000);
     let text = fs::read_to_string(&args[1]).expect("read words file");
     let words: Vec<String> = text
         .lines()
@@ -51,9 +54,15 @@ fn main() {
     let mut rng = Rng(0x0DA7_A5E7);
 
     // A few thousand hosts with skewed popularity, a handful of TLDs.
-    let tlds = ["com", "com", "com", "com", "org", "net", "edu", "io", "de", "co.uk", "fr", "jp"];
-    let hosts: Vec<String> = (0..4000).map(|_| words[rng.below(words.len())].clone()).collect();
-    let big_mail = ["gmail", "yahoo", "hotmail", "outlook", "aol", "icloud", "qq", "mail"];
+    let tlds = [
+        "com", "com", "com", "com", "org", "net", "edu", "io", "de", "co.uk", "fr", "jp",
+    ];
+    let hosts: Vec<String> = (0..4000)
+        .map(|_| words[rng.below(words.len())].clone())
+        .collect();
+    let big_mail = [
+        "gmail", "yahoo", "hotmail", "outlook", "aol", "icloud", "qq", "mail",
+    ];
 
     // Host-reversed e-mail addresses: "com.gmail@john.smith42".
     let mut emails = BTreeSet::new();
@@ -61,21 +70,30 @@ fn main() {
         let (tld, host) = if rng.below(10) < 6 {
             ("com", big_mail[rng.skewed(big_mail.len())].to_string())
         } else {
-            (tlds[rng.below(tlds.len())], hosts[rng.skewed(hosts.len())].clone())
+            (
+                tlds[rng.below(tlds.len())],
+                hosts[rng.skewed(hosts.len())].clone(),
+            )
         };
         let a = &words[rng.skewed(words.len())];
         let local = match rng.below(5) {
             0 => a.to_string(),
             1 => format!("{a}{}", rng.below(100)),
             2 => format!("{a}.{}", words[rng.skewed(words.len())]),
-            3 => format!("{a}_{}{}", words[rng.below(words.len())], 1950 + rng.below(60)),
+            3 => format!(
+                "{a}_{}{}",
+                words[rng.below(words.len())],
+                1950 + rng.below(60)
+            ),
             _ => format!("{}{a}", (b'a' + rng.below(26) as u8) as char),
         };
         emails.insert(format!("{tld}.{host}@{local}"));
     }
 
     // URLs: "http://www.host.com/section/page.html".
-    let exts = ["", "", "/", ".html", ".html", ".php", ".htm", ".jpg", "?id="];
+    let exts = [
+        "", "", "/", ".html", ".html", ".php", ".htm", ".jpg", "?id=",
+    ];
     let mut urls = BTreeSet::new();
     while urls.len() < count {
         let scheme = if rng.below(4) == 0 { "https" } else { "http" };
@@ -101,6 +119,10 @@ fn main() {
             writeln!(f, "{k}").unwrap();
         }
         let bytes: usize = set.iter().map(|k| k.len()).sum();
-        println!("{name}: {} keys, {:.1} bytes/key", set.len(), bytes as f64 / set.len() as f64);
+        println!(
+            "{name}: {} keys, {:.1} bytes/key",
+            set.len(),
+            bytes as f64 / set.len() as f64
+        );
     }
 }

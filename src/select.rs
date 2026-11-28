@@ -80,7 +80,10 @@ fn fit_prefix<F: Fn(usize) -> Vec<u8>>(total: usize, limit: usize, symbol: F) ->
 /// Distinct `n`-byte substrings of the samples, most frequent first (ties
 /// broken by value, so the result is deterministic).
 fn grams_by_frequency<K: AsRef<[u8]>>(samples: &[K], n: usize) -> Vec<Vec<u8>> {
-    let total: usize = samples.iter().map(|k| k.as_ref().len().saturating_sub(n - 1)).sum();
+    let total: usize = samples
+        .iter()
+        .map(|k| k.as_ref().len().saturating_sub(n - 1))
+        .sum();
     let mut grams: Vec<u32> = Vec::with_capacity(total);
     for key in samples {
         for w in key.as_ref().windows(n) {
@@ -101,7 +104,9 @@ fn grams_by_frequency<K: AsRef<[u8]>>(samples: &[K], n: usize) -> Vec<Vec<u8>> {
     }
     drop(grams);
     freq.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    freq.iter().map(|&(_, g)| g.to_be_bytes()[4 - n..].to_vec()).collect()
+    freq.iter()
+        .map(|&(_, g)| g.to_be_bytes()[4 - n..].to_vec())
+        .collect()
 }
 
 /// 3-Grams / 4-Grams: the most frequent `n`-byte substrings of the samples,
@@ -170,7 +175,11 @@ fn repeated_substrings(text: &[u8], lim: &[u8]) -> Vec<Candidate> {
         while cur < stack.last().unwrap().0 {
             let (len, start) = stack.pop().unwrap();
             if len >= 2 {
-                cands.push(Candidate { pos: sa[start as usize].1, len, freq: i as u32 - start });
+                cands.push(Candidate {
+                    pos: sa[start as usize].1,
+                    len,
+                    freq: i as u32 - start,
+                });
             }
             lb = start;
         }
@@ -182,7 +191,10 @@ fn repeated_substrings(text: &[u8], lim: &[u8]) -> Vec<Candidate> {
         b.score()
             .cmp(&a.score())
             .then(b.len.cmp(&a.len))
-            .then_with(|| text[a.pos as usize..][..a.len as usize].cmp(&text[b.pos as usize..][..b.len as usize]))
+            .then_with(|| {
+                text[a.pos as usize..][..a.len as usize]
+                    .cmp(&text[b.pos as usize..][..b.len as usize])
+            })
     });
     cands
 }
@@ -244,9 +256,16 @@ mod tests {
                 let syms = select_ngrams(&samples, n, limit);
                 let layout = Layout::from_symbols(&syms);
                 assert!(layout.len() <= limit, "{} > {limit}", layout.len());
-                assert!(syms.iter().all(|s| s.len() == n), "plenty of n-grams: no shorter ones expected");
+                assert!(
+                    syms.iter().all(|s| s.len() == n),
+                    "plenty of n-grams: no shorter ones expected"
+                );
                 if limit >= 1000 {
-                    assert!(layout.len() > limit / 2, "limit {limit} poorly used: {}", layout.len());
+                    assert!(
+                        layout.len() > limit / 2,
+                        "limit {limit} poorly used: {}",
+                        layout.len()
+                    );
                 }
             }
         }
@@ -258,7 +277,12 @@ mod tests {
         let text = b"abababc";
         let lim = [4u8, 3, 2, 1, 3, 2, 1];
         let cands = repeated_substrings(text, &lim);
-        let get = |s: &[u8]| cands.iter().find(|c| &text[c.pos as usize..][..c.len as usize] == s).map(|c| c.freq);
+        let get = |s: &[u8]| {
+            cands
+                .iter()
+                .find(|c| &text[c.pos as usize..][..c.len as usize] == s)
+                .map(|c| c.freq)
+        };
         assert_eq!(get(b"ab"), Some(3));
         assert_eq!(get(b"aba"), None);
         assert!(cands.iter().all(|c| c.len >= 2 && c.freq >= 2));
@@ -266,14 +290,24 @@ mod tests {
 
     #[test]
     fn alm_selection_respects_limit() {
-        let samples: Vec<String> =
-            (0..3000).map(|i| format!("http://www.site{}.com/path/{}/index.html", i % 37, i * 31 % 1000)).collect();
+        let samples: Vec<String> = (0..3000)
+            .map(|i| {
+                format!(
+                    "http://www.site{}.com/path/{}/index.html",
+                    i % 37,
+                    i * 31 % 1000
+                )
+            })
+            .collect();
         for limit in [256, 400, 2000] {
             let syms = select_alm(&samples, limit, 16, 1 << 20);
             let layout = Layout::from_symbols(&syms);
             assert!(layout.len() <= limit, "{} > {limit}", layout.len());
         }
         let syms = select_alm(&samples, 2000, 16, 1 << 20);
-        assert!(syms.iter().any(|s| s.len() >= 8), "expected long symbols such as 'http://www.'");
+        assert!(
+            syms.iter().any(|s| s.len() >= 8),
+            "expected long symbols such as 'http://www.'"
+        );
     }
 }

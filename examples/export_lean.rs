@@ -79,16 +79,26 @@ fn main() {
         std::process::exit(2);
     }
     let out_dir = Path::new(&args[1]);
-    let limit: usize = args.get(3).map(|s| s.parse().expect("limit")).unwrap_or(4096);
+    let limit: usize = args
+        .get(3)
+        .map(|s| s.parse().expect("limit"))
+        .unwrap_or(4096);
     let data = fs::read(&args[2]).expect("read keys file");
-    let all: Vec<Vec<u8>> = data.split(|&b| b == b'\n').filter(|l| !l.is_empty()).map(|l| l.to_vec()).collect();
+    let all: Vec<Vec<u8>> = data
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_vec())
+        .collect();
     assert!(!all.is_empty(), "keys file is empty");
     fs::create_dir_all(out_dir).expect("create output directory");
 
     let samples: Vec<&[u8]> = all.iter().step_by(20).map(|k| k.as_slice()).collect();
     let mut rng = Rng(0x5EED);
     for scheme in Scheme::ALL {
-        let hope = Hope::builder(scheme).dict_size_limit(limit).build(&samples).expect("build");
+        let hope = Hope::builder(scheme)
+            .dict_size_limit(limit)
+            .build(&samples)
+            .expect("build");
         let dict = hope.dictionary();
         let keys = test_keys(&mut rng, &hope, &all, 2000);
 
@@ -105,6 +115,10 @@ fn main() {
         }
         let name = format!("{}.txt", scheme.name().to_lowercase().replace('-', "_"));
         fs::write(out_dir.join(&name), text).expect("write export");
-        println!("wrote {name}: {} intervals, {} keys", dict.len(), keys.len());
+        println!(
+            "wrote {name}: {} intervals, {} keys",
+            dict.len(),
+            keys.len()
+        );
     }
 }

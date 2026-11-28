@@ -12,15 +12,31 @@ use hope::{Hope, Scheme};
 
 #[test]
 fn encode_decode_smoke() {
-    let samples: Vec<String> = (0..60).map(|i| format!("com.example{}@user{}", i % 5, i * 37 % 100)).collect();
-    let mut keys: Vec<Vec<u8>> = samples.iter().take(20).map(|s| s.as_bytes().to_vec()).collect();
-    keys.extend([vec![], vec![0], vec![255; 7], b"zzz".to_vec(), vec![0, 255, 0, 255, 1], vec![b'x'; 300]]);
+    let samples: Vec<String> = (0..60)
+        .map(|i| format!("com.example{}@user{}", i % 5, i * 37 % 100))
+        .collect();
+    let mut keys: Vec<Vec<u8>> = samples
+        .iter()
+        .take(20)
+        .map(|s| s.as_bytes().to_vec())
+        .collect();
+    keys.extend([
+        vec![],
+        vec![0],
+        vec![255; 7],
+        b"zzz".to_vec(),
+        vec![0, 255, 0, 255, 1],
+        vec![b'x'; 300],
+    ]);
     let mut buf = Vec::new();
     for scheme in Scheme::ALL {
         if cfg!(miri) && scheme == Scheme::DoubleChar {
             continue;
         }
-        let hope = Hope::builder(scheme).dict_size_limit(300).build(&samples).unwrap();
+        let hope = Hope::builder(scheme)
+            .dict_size_limit(300)
+            .build(&samples)
+            .unwrap();
         let reloaded = Hope::from_bytes(&hope.to_bytes()).unwrap();
         for key in &keys {
             let enc = hope.encode(key);

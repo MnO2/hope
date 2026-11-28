@@ -5,9 +5,11 @@ edition = "2021"
 rust-version = "1.74"
 description = "HOPE: High-speed Order-Preserving Encoder — dictionary compression for string keys that keeps their sort order"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/MnO2/hope"
+readme = "README.md"
 keywords = ["compression", "order-preserving", "dictionary", "index", "search-tree"]
 categories = ["compression", "data-structures", "database-implementations"]
-exclude = ["lean/.lake", "target"]
+exclude = ["/.github", "/benchmarks/results", "/data", "/lean/.lake", "/target"]
 
 [dependencies]
 

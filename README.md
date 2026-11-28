@@ -280,7 +280,7 @@ src/
   decode.rs   解碼表
 tests/        性質測試、Miri smoke test
 examples/     bench、gen_data、export_lean
-bench_cpp/    原版 C++ HOPE 的對照 benchmark driver
+benchmarks/   原版 C++ HOPE 的對照 benchmark driver
 lean/         Lean 4 模型、證明與 hope_check（見 lean/README.md）
 scripts/      verify.sh、build_cpp_bench.sh、compare_cpp.sh
 ```

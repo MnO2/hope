@@ -56,7 +56,9 @@ impl DecodeTable {
         let mut info: Vec<u64> = Vec::with_capacity(n);
         for i in 0..n {
             let sym = dict.symbol(i);
-            info.push(((syms.len() as u64) << 32) | ((sym.len() as u64) << 8) | dict.code(i).len() as u64);
+            info.push(
+                ((syms.len() as u64) << 32) | ((sym.len() as u64) << 8) | dict.code(i).len() as u64,
+            );
             syms.extend_from_slice(sym);
         }
         assert!(syms.len() <= u32::MAX as usize);
@@ -69,7 +71,11 @@ impl DecodeTable {
         let max_len = dict.max_code_len();
         let mut fast_bits = max_len.min(16);
         for bits in 10..fast_bits {
-            let mass: f64 = (0..n).map(|i| dict.code(i).len()).filter(|&l| l <= bits).map(|l| 0.5f64.powi(l as i32)).sum();
+            let mass: f64 = (0..n)
+                .map(|i| dict.code(i).len())
+                .filter(|&l| l <= bits)
+                .map(|l| 0.5f64.powi(l as i32))
+                .sum();
             if mass >= 0.95 {
                 fast_bits = bits;
                 break;
@@ -98,7 +104,15 @@ impl DecodeTable {
             *slot = i as u32;
         }
         first[buckets] = (n - 1) as u32;
-        DecodeTable { la, info: info.into_boxed_slice(), fast, fast_bits, first, index_bits, syms: syms.into_boxed_slice() }
+        DecodeTable {
+            la,
+            info: info.into_boxed_slice(),
+            fast,
+            fast_bits,
+            first,
+            index_bits,
+            syms: syms.into_boxed_slice(),
+        }
     }
 
     /// Decodes code words from `buf` starting at bit `pos` until `pos`
@@ -128,7 +142,9 @@ impl DecodeTable {
                 if win < self.la[0] {
                     // Only zero padding (fewer than 8 bits) may remain.
                     if win != 0 || total - pos >= 8 {
-                        return Err(DecodeError { bit_offset: base + pos });
+                        return Err(DecodeError {
+                            bit_offset: base + pos,
+                        });
                     }
                     return Ok(total);
                 }
@@ -142,12 +158,16 @@ impl DecodeTable {
                 e = self.info[i];
                 // The window may lie in a hole of the code space.
                 if (win ^ self.la[i]) >> (32 - (e & 0xff)) != 0 {
-                    return Err(DecodeError { bit_offset: base + pos });
+                    return Err(DecodeError {
+                        bit_offset: base + pos,
+                    });
                 }
             }
             let code_len = (e & 0xff) as usize;
             if pos + code_len > total {
-                return Err(DecodeError { bit_offset: base + pos });
+                return Err(DecodeError {
+                    bit_offset: base + pos,
+                });
             }
             let sym_len = ((e >> 8) & 0xff) as usize;
             let off = (e >> 32) as usize;
@@ -193,6 +213,10 @@ impl DecodeTable {
     }
 
     pub(crate) fn memory_usage(&self) -> usize {
-        self.la.len() * 4 + self.info.len() * 8 + self.fast.len() * 8 + self.first.len() * 4 + self.syms.len()
+        self.la.len() * 4
+            + self.info.len() * 8
+            + self.fast.len() * 8
+            + self.first.len() * 4
+            + self.syms.len()
     }
 }

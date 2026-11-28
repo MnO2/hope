@@ -66,7 +66,11 @@ pub(crate) enum Fast {
     /// Any other dictionary: predecessor search, then the entry table.
     /// `sym_len` repeats the symbol lengths in a compact array: the position
     /// of the next lookup depends only on it, not on the wider entry load.
-    Trie { trie: Trie, sym_len: Box<[u8]>, entries: Box<[u64]> },
+    Trie {
+        trie: Trie,
+        sym_len: Box<[u8]>,
+        entries: Box<[u64]>,
+    },
 }
 
 impl Fast {
@@ -79,7 +83,11 @@ impl Fast {
     /// (each key byte yields at most one 32-bit code).
     #[inline]
     pub(crate) unsafe fn encode(&self, key: &[u8], base: *mut u8) -> usize {
-        let mut w = BitWriter { p: base, acc: 0, nbits: 0 };
+        let mut w = BitWriter {
+            p: base,
+            acc: 0,
+            nbits: 0,
+        };
         // SAFETY (all `put` calls below): every iteration consumes at least
         // one key byte and advances `p` by at most 4 bytes, so `p` stays
         // within `key.len() * 4` of `base` and 8 more bytes are writable.
@@ -101,7 +109,11 @@ impl Fast {
                     unsafe { w.put(table[*last as usize * 257]) };
                 }
             }
-            Fast::Trie { trie, sym_len, entries } => {
+            Fast::Trie {
+                trie,
+                sym_len,
+                entries,
+            } => {
                 let mut i = 0usize;
                 while i < key.len() {
                     let idx = trie.lookup(&key[i..]);
@@ -121,7 +133,11 @@ impl Fast {
         match self {
             Fast::Single(t) => core::mem::size_of_val(&**t),
             Fast::Double(t) => t.len() * 8,
-            Fast::Trie { trie, sym_len, entries } => trie.memory_usage() + sym_len.len() + entries.len() * 8,
+            Fast::Trie {
+                trie,
+                sym_len,
+                entries,
+            } => trie.memory_usage() + sym_len.len() + entries.len() * 8,
         }
     }
 }
