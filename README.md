@@ -201,39 +201,39 @@ buffer. CPR, the compression rate, is source bytes ÷ encoded bytes.
 
 | Scheme | Intervals | Encoder memory | CPR | Encode ns/char | Encode MB/s | Decode ns/char | Build |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Single-Char | 256 | 2 KB | 1.63 | 1.05 | 954 | 4.2 | 1 ms |
-| Double-Char | 65,792 | 514 KB | 1.87 | 0.81 | 1,228 | 2.2 | 4 ms |
-| 3-Grams | 19,819 | 549 KB | 2.13 | 4.04 | 248 | 2.4 | 29 ms |
-| 4-Grams | 65,536 | 1.6 MB | 2.29 | 5.62 | 178 | 3.3 | 133 ms |
-| ALM | 65,535 | 4.4 MB | 2.68 | 7.90 | 127 | 1.1 | 255 ms |
-| ALM-Improved | 65,535 | 4.4 MB | 2.93 | 7.76 | 129 | 1.8 | 255 ms |
+| Single-Char | 256 | 2 KB | 1.63 | 1.02 | 982 | 4.1 | 1 ms |
+| Double-Char | 65,792 | 514 KB | 1.87 | 0.77 | 1,298 | 2.2 | 4 ms |
+| 3-Grams | 19,819 | 549 KB | 2.13 | 4.10 | 244 | 2.4 | 35 ms |
+| 4-Grams | 65,536 | 1.6 MB | 2.29 | 5.52 | 181 | 3.3 | 135 ms |
+| ALM | 65,535 | 4.4 MB | 2.68 | 8.21 | 122 | 1.0 | 266 ms |
+| ALM-Improved | 65,535 | 4.4 MB | 2.93 | 7.70 | 130 | 1.7 | 256 ms |
 
 **Against the original C++ implementation**, on the same machine with the same
 keys, the same samples and the same dictionary size target:
 
 | Scheme | Encode ns/char, original | Encode ns/char, this crate | Speed-up | CPR, original | CPR, this crate | Build, original | Build, this crate |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Single-Char | 1.33 | 1.05 | 1.3× | 1.627 | 1.627 | 1 ms | 1 ms |
-| Double-Char | 0.87 | 0.81 | 1.1× | 1.828 | 1.872 | 3.3 s | 4 ms |
-| 3-Grams | 9.02 | 4.04 | 2.2× | 2.085 | 2.132 | 562 ms | 29 ms |
-| 4-Grams | 11.03 | 5.62 | 2.0× | 2.278 | 2.285 | 6.5 s | 133 ms |
-| ALM | 21.43 | 7.90 | 2.7× | 2.081 | 2.683 | 11.2 s | 255 ms |
-| ALM-Improved | 17.91 | 7.76 | 2.3× | 2.406 | 2.934 | 9.4 s | 255 ms |
+| Single-Char | 1.35 | 1.02 | 1.3× | 1.627 | 1.627 | 1 ms | 1 ms |
+| Double-Char | 0.85 | 0.77 | 1.1× | 1.828 | 1.872 | 3.2 s | 4 ms |
+| 3-Grams | 9.10 | 4.10 | 2.2× | 2.085 | 2.132 | 538 ms | 35 ms |
+| 4-Grams | 11.03 | 5.52 | 2.0× | 2.278 | 2.285 | 6.3 s | 135 ms |
+| ALM | 22.19 | 8.21 | 2.7× | 2.081 | 2.683 | 11.1 s | 266 ms |
+| ALM-Improved | 17.47 | 7.70 | 2.3× | 2.406 | 2.934 | 9.3 s | 256 ms |
 
-Over the five datasets that were timed:
+Over the five text datasets that were measured:
 
 - the trie-based schemes (3-Grams, 4-Grams, ALM, ALM-Improved) encode 2.0× to
-  3.0× faster than the original;
-- the array-based schemes (Single-Char, Double-Char) are 1.1× to 1.5× faster
-  on four datasets, except that the original's Double-Char is faster on the
-  smallest one (0.56 against 0.68 ns/char). The fifth dataset shows 2.1×,
-  which is probably inflated by other activity on the machine during that run;
+  2.9× faster than the original;
+- the array-based schemes (Single-Char, Double-Char) are 1.1× to 2.1× faster
+  on four datasets; on the fifth, a 0.3 MB sample of Wikipedia titles,
+  Single-Char is a tie and the original's Double-Char is faster (0.43 against
+  0.54 ns/char);
 - Single-Char compresses identically to three decimals everywhere; the other
   schemes compress as well or better, by up to 9% for Double-Char and the
   n-gram schemes and by 17% to 174% for the ALM schemes (the two
   implementations select ALM symbols differently; the cause of the gap was
   not investigated);
-- dictionaries build in at most 0.4 s, against 0.4 s to 20 s.
+- dictionaries build in at most 0.4 s, against 0.4 s to 19 s.
 
 [`benchmarks/README.md`](benchmarks/README.md) has the method, all datasets,
 the raw output, the conditions of the measurement and its caveats. The most
@@ -243,7 +243,7 @@ on your own keys before choosing a scheme.
 
 How to read the numbers:
 
-- Single-Char and Double-Char take 0.5 to 1.1 ns per key byte; their loop is a
+- Single-Char and Double-Char take 0.5 to 1.0 ns per key byte; their loop is a
   table lookup feeding a single 64-bit accumulator.
 - The four trie-based schemes are limited by a chain of dependent loads: where
   the next lookup starts depends on the length of the symbol found by the

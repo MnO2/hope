@@ -1,0 +1,18 @@
+### original C++ (efficient/HOPE)
+data/paper/urls.txt: 5000 keys, 111.8 bytes/key, 0.6 MB; dictionary from 1000 sampled keys (20%)
+scheme          entries  dict mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       4KB   1.404   1.412      0.94      1065     33.50         0 0/0 (0 identical)
+Double-Char       65536    1058KB   1.479   1.488      0.51      1962     39.15      3468 0/2556 (2556 identical)
+3-Grams           44786     547KB   1.600   1.610     11.13        90       n/a      2165 0/0 (0 identical)
+4-Grams           65163    1460KB   1.583   1.593     15.04        67       n/a      4620 0/0 (0 identical)
+ALM               65383    6513KB   1.446   1.454     19.62        51       n/a      4412 0/0 (0 identical)
+ALM-Improved      65741    6526KB   1.472   1.480     18.87        53       n/a      4308 0/0 (0 identical)
+### this crate
+data/paper/urls.txt: 5000 keys, 111.8 bytes/key, 0.6 MB; dictionary from 1000 sampled keys (20%)
+scheme        intervals   enc mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       2KB   1.404   1.412      0.65      1532      3.71         0 0/0
+Double-Char       65792     514KB   1.581   1.591      0.48      2103      2.82         3 0/0
+3-Grams           50243    1124KB   1.695   1.706      4.50       222      3.93        16 0/0
+4-Grams           65535    2526KB   1.602   1.612      7.00       143      4.68        88 0/0
+ALM               65535    4918KB   1.903   1.903      7.87       127      1.41       122 0/0
+ALM-Improved      65535    4918KB   2.103   2.121      7.91       126      2.79       129 0/0

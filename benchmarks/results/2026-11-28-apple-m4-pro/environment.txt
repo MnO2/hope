@@ -1,0 +1,8 @@
+date:           2026-11-28
+cpu:            Apple M4 Pro
+os:             Darwin 27.0.0 arm64
+rustc:          rustc 1.97.0 (2d8144b78 2026-07-07)
+c++:            Apple clang version 17.0.0 (clang-1700.6.3.2)
+this crate:     6951431
+original HOPE:  aa9a71f848675d23b0d1fb6b0044890157d8a691
+timing:         fastest pass of >= 7 passes and >= 2 s per scheme

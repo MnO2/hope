@@ -12,23 +12,23 @@ in them is the speed-up.
 
 ## Summary
 
-On the five timed datasets (Apple M4 Pro, one thread):
+On the five text datasets (Apple M4 Pro, one thread; the sixth dataset,
+`binary_nul`, is a stress test for the order checks):
 
 - **Trie-based schemes** (3-Grams, 4-Grams, ALM, ALM-Improved): this crate
-  encodes 2.0× to 3.0× faster than the original in every case.
-- **Array-based schemes** (Single-Char, Double-Char): 1.1× to 1.5× faster on
-  four datasets, with one exception, the original's Double-Char on the
-  smallest dataset (0.56 against 0.68 ns/char). The fifth dataset shows 2.1×,
-  which is probably inflated (see [Measurement conditions](#measurement-conditions)).
+  encodes 2.0× to 2.9× faster than the original in every case.
+- **Array-based schemes** (Single-Char, Double-Char): 1.1× to 2.1× faster on
+  four datasets. On the fifth, the small `paper_wikis`, Single-Char is a tie
+  and the original's Double-Char is faster (0.43 against 0.54 ns/char).
 - **Compression.** Single-Char is identical to three decimals on all five
   datasets: two independent implementations of the optimal order-preserving
   code agree. For the other schemes this crate compresses as well or better:
   by 0.3% to 9% for Double-Char and the n-gram schemes, and by 17% to 174% for
   the ALM schemes.
-- **Dictionary construction** takes at most 0.4 s here and 0.4 s to 20 s in
+- **Dictionary construction** takes at most 0.4 s here and 0.4 s to 19 s in
   the original (except Single-Char, which is instant in both).
 - **Decoding**, where the original's decoder reproduces the keys (Single-Char
-  and Double-Char): 21 to 46 ns/char against 2.1 to 4.6 ns/char.
+  and Double-Char): 21 to 40 ns/char against 2.0 to 4.1 ns/char.
 - **Order.** On keys that contain `0x00` the original produces encodings that
   are equal or out of order; this crate never does (see
   [Order checks](#order-checks)).
@@ -91,47 +91,45 @@ not among the original's release flags; adding it can only help the C++ side.
 ## Environment
 
 ```text
-date:           2026-11-27 (binary_nul.txt: 2026-11-28)
+date:           2026-11-28
 cpu:            Apple M4 Pro
 os:             Darwin 27.0.0 arm64
 rustc:          rustc 1.97.0 (2d8144b78 2026-07-07)
 c++:            Apple clang version 17.0.0 (clang-1700.6.3.2)
-this crate:     abbaa68
+this crate:     6951431
 original HOPE:  aa9a71f848675d23b0d1fb6b0044890157d8a691
-timing:         fastest of 7 passes per scheme (3 for decoding)
-
-Notes
-- email, url, paths, paper_wikis and paper_urls were run one dataset at a time
-  with scripts/compare_cpp.sh, from the working tree that was then committed
-  as abbaa68. That version of the drivers timed exactly 7 passes; the rule of
-  measuring for at least two seconds came later.
-- binary_nul was run on 2026-11-28 with the later drivers and a limit of 120
-  seconds per C++ scheme, while other jobs were running on the machine. Its
-  timings are not reliable; it is here for the order checks.
-- The word list behind email and url is /usr/share/dict/words of macOS
-  (235,976 lines).
+timing:         fastest pass of >= 7 passes and >= 2 s per scheme
 ```
 
 ### Measurement conditions
 
-The five timed datasets were measured on 2026-11-27 on a personal machine in
-normal use, not on an isolated benchmark host, and with exactly 7 timed passes
-per scheme (the two-second minimum was added to the drivers afterwards).
+The published run was made on 2026-11-28 with `scripts/run_benchmarks.sh` at
+the commit named above, on a personal machine in normal use (desktop
+applications open, no other compute jobs), not on an isolated benchmark host.
+What is known about how stable the timings are:
 
-Other activity on the machine matters, and not equally for both programs. In
-later runs made while unrelated jobs were running, the original's Single-Char
-and Double-Char times were about 50% higher, and all other times, including
-all of this crate's, 10% to 20% higher. In the published `url` run the
-original's Single-Char and Double-Char times (1.82 and 1.41 ns/char) stand out
-in the same way from its times on the other four datasets (1.08 to 1.33 and
-0.56 to 0.87), so the 2.1× in those two cells is probably inflated.
-
-`binary_nul` was run on 2026-11-28 while other jobs were running. It is there
-for the order checks, which do not depend on timing; its timings are left out
-of the tables in this file.
+- **Run to run, large files.** An earlier run of 2026-11-27 is kept in
+  [`results/2026-11-27-apple-m4-pro`](results/2026-11-27-apple-m4-pro). On the
+  three large datasets the two runs agree within 5% in every cell except three
+  of the original on `url`, which were 6% to 13% faster in the later run.
+- **Run to run, small files.** On `paper_wikis` and `paper_urls` the later run
+  is up to 24% faster, for both programs, and the speed-ups on these two files
+  differ by up to 0.4 between the runs; their second digit should not be
+  relied on. The earlier run timed exactly 7 passes instead of at least two
+  seconds, but that is not the cause: 7 passes give the same times today
+  (checked on `paper_wikis` for the two array-based schemes). The cause, some
+  difference in the state of the machine, was not identified.
+- **Other load.** In between, a run was attempted while unrelated compute jobs
+  were running on the machine; it was discarded. On `paths` the original's
+  Single-Char and Double-Char times were 50% to 80% higher than in the
+  published run, and all other times, including all of this crate's, 10% to
+  25% higher. Load does not affect the two programs equally, so the comparison
+  is only meaningful on an idle machine.
 
 The columns that are not timings (entries, memory, compression rate, order
-checks) are deterministic, and the current code reproduces them exactly.
+checks) are deterministic and identical in all runs. `binary_nul.txt` of the
+earlier directory was produced while other jobs were running; only its
+deterministic columns should be used.
 
 ## Datasets
 
@@ -147,41 +145,45 @@ checks) are deterministic, and the current code reproduces them exactly.
 ## Results
 
 All tables of all datasets, generated from the raw files, are in
-[`results/2026-11-27-apple-m4-pro/REPORT.md`](results/2026-11-27-apple-m4-pro/REPORT.md). The two tables below summarise them.
+[`results/2026-11-28-apple-m4-pro/REPORT.md`](results/2026-11-28-apple-m4-pro/REPORT.md).
+The two tables below summarise them. On `binary_nul` the original's encodings
+do not preserve order (see [Order checks](#order-checks)), so its compression
+rate there is not that of a working encoder, and two of its dictionaries
+could not be built (`–`).
 
 **Encoding speed-up** of this crate over the original (C++ ns/char ÷ Rust
 ns/char; above 1 means this crate is faster):
 
-| Scheme | `email` | `url` | `paths` | `paper_wikis` | `paper_urls` |
-|---|---:|---:|---:|---:|---:|
-| Single-Char | 1.3× | 2.1× | 1.5× | 1.1× | 1.4× |
-| Double-Char | 1.1× | 2.1× | 1.5× | 0.8× | 1.2× |
-| 3-Grams | 2.2× | 3.0× | 2.7× | 2.1× | 2.8× |
-| 4-Grams | 2.0× | 2.3× | 2.0× | 2.1× | 2.1× |
-| ALM | 2.7× | 2.4× | 2.9× | 2.4× | 2.4× |
-| ALM-Improved | 2.3× | 2.0× | 2.6× | 2.6× | 2.3× |
+| Scheme | `email` | `url` | `paths` | `paper_wikis` | `paper_urls` | `binary_nul` |
+|---|---:|---:|---:|---:|---:|---:|
+| Single-Char | 1.3× | 2.1× | 1.5× | 1.0× | 1.4× | 1.0× |
+| Double-Char | 1.1× | 1.8× | 1.5× | 0.8× | 1.1× | 0.9× |
+| 3-Grams | 2.2× | 2.9× | 2.7× | 2.3× | 2.5× | 2.9× |
+| 4-Grams | 2.0× | 2.1× | 2.1× | 2.3× | 2.1× | 2.2× |
+| ALM | 2.7× | 2.3× | 2.9× | 2.9× | 2.5× | – |
+| ALM-Improved | 2.3× | 2.0× | 2.6× | 2.9× | 2.4× | – |
 
 **Compression rate**, original → this crate:
 
-| Scheme | `email` | `url` | `paths` | `paper_wikis` | `paper_urls` |
-|---|---:|---:|---:|---:|---:|
-| Single-Char | 1.627 → 1.627 | 1.661 → 1.661 | 1.598 → 1.598 | 1.463 → 1.463 | 1.404 → 1.404 |
-| Double-Char | 1.828 → 1.872 | 1.929 → 1.963 | 1.914 → 1.956 | 1.456 → 1.588 | 1.479 → 1.581 |
-| 3-Grams | 2.085 → 2.132 | 2.267 → 2.305 | 2.492 → 2.520 | 1.577 → 1.661 | 1.600 → 1.695 |
-| 4-Grams | 2.278 → 2.285 | 2.549 → 2.557 | 3.068 → 3.086 | 1.542 → 1.685 | 1.583 → 1.602 |
-| ALM | 2.081 → 2.683 | 2.461 → 3.041 | 2.377 → 5.364 | 1.497 → 1.744 | 1.446 → 1.903 |
-| ALM-Improved | 2.406 → 2.934 | 2.933 → 3.473 | 2.627 → 7.196 | 1.510 → 1.835 | 1.472 → 2.103 |
+| Scheme | `email` | `url` | `paths` | `paper_wikis` | `paper_urls` | `binary_nul` |
+|---|---:|---:|---:|---:|---:|---:|
+| Single-Char | 1.627 → 1.627 | 1.661 → 1.661 | 1.598 → 1.598 | 1.463 → 1.463 | 1.404 → 1.404 | 2.355 → 2.081 |
+| Double-Char | 1.828 → 1.872 | 1.929 → 1.963 | 1.914 → 1.956 | 1.456 → 1.588 | 1.479 → 1.581 | 1.766 → 2.179 |
+| 3-Grams | 2.085 → 2.132 | 2.267 → 2.305 | 2.492 → 2.520 | 1.577 → 1.661 | 1.600 → 1.695 | 1.868 → 2.097 |
+| 4-Grams | 2.278 → 2.285 | 2.549 → 2.557 | 3.068 → 3.086 | 1.542 → 1.685 | 1.583 → 1.602 | 1.993 → 2.095 |
+| ALM | 2.081 → 2.683 | 2.461 → 3.041 | 2.377 → 5.364 | 1.497 → 1.744 | 1.446 → 1.903 | – → 1.665 |
+| ALM-Improved | 2.406 → 2.934 | 2.933 → 3.473 | 2.627 → 7.196 | 1.510 → 1.835 | 1.472 → 2.103 | – → 1.969 |
 
 **All columns for `email`** ("C++" is the original, "Rust" this crate):
 
 | Scheme | Entries C++ | Entries Rust | Encode ns/char C++ | Encode ns/char Rust | Speed-up | CPR C++ | CPR Rust | Build ms C++ | Build ms Rust | Decode ns/char C++ | Decode ns/char Rust | Memory C++ | Memory Rust |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Single-Char | 256 | 256 | 1.33 | 1.05 | 1.3× | 1.627 | 1.627 | 1 | 1 | 26.95 | 4.18 | 4KB | 2KB |
-| Double-Char | 65536 | 65792 | 0.87 | 0.81 | 1.1× | 1.828 | 1.872 | 3283 | 4 | 29.71 | 2.21 | 1058KB | 514KB |
-| 3-Grams | 18532 | 19819 | 9.02 | 4.04 | 2.2× | 2.085 | 2.132 | 562 | 29 | n/a | 2.41 | 203KB | 549KB |
-| 4-Grams | 65490 | 65536 | 11.03 | 5.62 | 2.0× | 2.278 | 2.285 | 6458 | 133 | n/a | 3.27 | 875KB | 1612KB |
-| ALM | 65868 | 65535 | 21.43 | 7.90 | 2.7× | 2.081 | 2.683 | 11159 | 255 | n/a | 1.06 | 8197KB | 4547KB |
-| ALM-Improved | 64477 | 65535 | 17.91 | 7.76 | 2.3× | 2.406 | 2.934 | 9405 | 255 | n/a | 1.79 | 7331KB | 4547KB |
+| Single-Char | 256 | 256 | 1.35 | 1.02 | 1.3× | 1.627 | 1.627 | 1 | 1 | 26.37 | 4.09 | 4KB | 2KB |
+| Double-Char | 65536 | 65792 | 0.85 | 0.77 | 1.1× | 1.828 | 1.872 | 3232 | 4 | 29.42 | 2.23 | 1058KB | 514KB |
+| 3-Grams | 18532 | 19819 | 9.10 | 4.10 | 2.2× | 2.085 | 2.132 | 538 | 35 | n/a | 2.38 | 203KB | 549KB |
+| 4-Grams | 65490 | 65536 | 11.03 | 5.52 | 2.0× | 2.278 | 2.285 | 6319 | 135 | n/a | 3.32 | 875KB | 1612KB |
+| ALM | 65868 | 65535 | 22.19 | 8.21 | 2.7× | 2.081 | 2.683 | 11107 | 266 | n/a | 1.02 | 8197KB | 4547KB |
+| ALM-Improved | 64477 | 65535 | 17.47 | 7.70 | 2.3× | 2.406 | 2.934 | 9318 | 256 | n/a | 1.71 | 7331KB | 4547KB |
 
 ## Order checks
 

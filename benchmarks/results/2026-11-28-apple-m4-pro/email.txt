@@ -1,0 +1,18 @@
+### original C++ (efficient/HOPE)
+data/email.txt: 500000 keys, 26.4 bytes/key, 13.2 MB; dictionary from 50000 sampled keys (10%)
+scheme          entries  dict mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       4KB   1.627   1.672      1.35       739     26.37         1 0/0 (0 identical)
+Double-Char       65536    1058KB   1.828   1.885      0.85      1175     29.42      3232 0/9994 (9994 identical)
+3-Grams           18532     203KB   2.085   2.159      9.10       110       n/a       538 0/0 (0 identical)
+4-Grams           65490     875KB   2.278   2.367     11.03        91       n/a      6319 0/0 (0 identical)
+ALM               65868    8197KB   2.081   2.155     22.19        45       n/a     11107 0/0 (0 identical)
+ALM-Improved      64477    7331KB   2.406   2.508     17.47        57       n/a      9318 0/0 (0 identical)
+### this crate
+data/email.txt: 500000 keys, 26.4 bytes/key, 13.2 MB; dictionary from 50000 sampled keys (10%)
+scheme        intervals   enc mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       2KB   1.627   1.672      1.02       982      4.09         1 0/0
+Double-Char       65792     514KB   1.872   1.932      0.77      1298      2.23         4 0/0
+3-Grams           19819     549KB   2.132   2.210      4.10       244      2.38        35 0/0
+4-Grams           65536    1612KB   2.285   2.375      5.52       181      3.32       135 0/0
+ALM               65535    4547KB   2.683   2.683      8.21       122      1.02       266 0/0
+ALM-Improved      65535    4547KB   2.934   3.084      7.70       130      1.71       256 0/0
