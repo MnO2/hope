@@ -3,11 +3,14 @@
 // the same order and build their dictionaries from the same samples.
 //
 // usage: hope_cpp_bench <keys-file> [--sample PCT] [--limit N] [--reps N]
-//                       [--scheme 1..6] [--alm-w W] [--no-decode] [--tune]
+//                       [--min-secs S] [--scheme 1..6] [--alm-w W]
+//                       [--no-decode] [--tune]
 //
 // Timing follows the paper's own microbenchmark (bench/microbench.cpp):
-// encode every key into one reused buffer, report ns per source byte.
-// We take the best of `reps` passes; the paper reports a single pass.
+// encode every key into one reused buffer, report ns per source byte. The
+// paper reports a single pass; here, as in bench.rs, the result is the
+// fastest pass out of at least `reps` passes (default 7) and at least `S`
+// seconds (default 2) of measurement.
 
 #include <algorithm>
 #include <chrono>
@@ -40,12 +43,14 @@ static const char *kNames[7] = {"", "Single-Char", "Double-Char", "3-Grams", "4-
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: hope_cpp_bench <keys-file> [--sample PCT] [--limit N] [--reps N] [--scheme 1..6] [--alm-w W] [--no-decode] [--tune]\n");
+    fprintf(stderr, "usage: hope_cpp_bench <keys-file> [--sample PCT] [--limit N] [--reps N] [--min-secs S] "
+                    "[--scheme 1..6] [--alm-w W] [--no-decode] [--tune]\n");
     return 2;
   }
   double sample_pct = 1.0;
   int64_t limit = 65536;
   int reps = 7;
+  double min_secs = 2.0;
   int only = 0;
   int alm_w = 1 << 20;
   bool do_decode = true;
@@ -60,6 +65,7 @@ int main(int argc, char **argv) {
       if (a == "--sample") sample_pct = atof(argv[++i]);
       else if (a == "--limit") limit = atoll(argv[++i]);
       else if (a == "--reps") reps = atoi(argv[++i]);
+      else if (a == "--min-secs") min_secs = atof(argv[++i]);
       else if (a == "--scheme") only = atoi(argv[++i]);
       else if (a == "--alm-w") alm_w = atoi(argv[++i]);
     }
@@ -135,9 +141,11 @@ int main(int argc, char **argv) {
       total_bytes += (bits + 7) / 8;
     }
 
+    // Fastest pass out of at least `reps` passes and `min_secs` seconds.
     double best = 1e30;
     int64_t sink = 0;
-    for (int r = 0; r < reps; r++) {
+    double enc_start = now();
+    for (int r = 0; r < reps || now() - enc_start < min_secs; r++) {
       double t = now();
       for (auto &k : keys) sink += enc->encode(k, buf);
       best = std::min(best, now() - t);
@@ -194,7 +202,8 @@ int main(int argc, char **argv) {
         if (n != (int)keys[i].size() || memcmp(dec_buf.data(), keys[i].data(), n) != 0) dec_bad++;
       }
       dec_best = 1e30;
-      for (int r = 0; r < std::min(reps, 3); r++) {
+      double dec_start = now();
+      for (int r = 0; r < std::min(reps, 3) || now() - dec_start < min_secs / 2; r++) {
         double t = now();
         for (size_t i = 0; i < keys.size(); i++) sink += enc->decode(encs[i], lens[i], dec_buf.data());
         dec_best = std::min(dec_best, now() - t);

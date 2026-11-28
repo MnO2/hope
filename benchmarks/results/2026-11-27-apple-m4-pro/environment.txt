@@ -1,0 +1,19 @@
+date:           2026-11-27 (binary_nul.txt: 2026-11-28)
+cpu:            Apple M4 Pro
+os:             Darwin 27.0.0 arm64
+rustc:          rustc 1.97.0 (2d8144b78 2026-07-07)
+c++:            Apple clang version 17.0.0 (clang-1700.6.3.2)
+this crate:     abbaa68
+original HOPE:  aa9a71f848675d23b0d1fb6b0044890157d8a691
+timing:         fastest of 7 passes per scheme (3 for decoding)
+
+Notes
+- email, url, paths, paper_wikis and paper_urls were run one dataset at a time
+  with scripts/compare_cpp.sh, from the working tree that was then committed
+  as abbaa68. That version of the drivers timed exactly 7 passes; the rule of
+  measuring for at least two seconds came later.
+- binary_nul was run on 2026-11-28 with the later drivers and a limit of 120
+  seconds per C++ scheme, while other jobs were running on the machine. Its
+  timings are not reliable; it is here for the order checks.
+- The word list behind email and url is /usr/share/dict/words of macOS
+  (235,976 lines).

@@ -6,13 +6,15 @@
 # usage: scripts/run_benchmarks.sh [out-dir]
 #
 # The default output directory is benchmarks/results/<date>-<arch>. Builds the
-# C++ driver and the key files first if they are missing. Takes about 25
-# minutes; most of it is the original's dictionary construction.
+# C++ driver and the key files first if they are missing. Takes about 15
+# minutes, most of it the original's dictionary construction. Timings are only
+# meaningful on an otherwise idle machine.
 # scripts/bench_report.py turns the output into the tables of
 # benchmarks/README.md.
 #
-# Environment: REPS (timed passes per scheme, default 7), CPP_TIME_LIMIT
-# (seconds allowed per C++ scheme on the binary keys, default 120).
+# Environment: REPS (minimum number of timed passes per scheme, default 7; both
+# programs also measure for at least two seconds), CPP_TIME_LIMIT (seconds
+# allowed per C++ scheme on the binary keys, default 120).
 set -eu
 cd "$(dirname "$0")/.."
 OUT="${1:-benchmarks/results/$(date +%Y-%m-%d)-$(uname -m)}"
@@ -20,7 +22,7 @@ REPS="${REPS:-7}"
 H="${HOPE_CPP_DIR:-target/third_party/HOPE}"
 
 scripts/build_cpp_bench.sh
-[ -f data/email.txt ] && [ -f data/binary_nul.txt ] && [ -f data/paper/words.txt ] || scripts/prepare_data.sh
+[ -f data/email.txt ] && [ -f data/binary_nul.txt ] && [ -f data/paper/wikis.txt ] || scripts/prepare_data.sh
 cargo build --release --quiet --example bench
 mkdir -p "$OUT"
 
@@ -36,7 +38,7 @@ cpu() {
   echo "c++:            $(${CXX:-c++} --version | head -1)"
   echo "this crate:     $(git describe --always --dirty 2>/dev/null || echo unknown)"
   echo "original HOPE:  $(git -C "$H" rev-parse HEAD)"
-  echo "timed passes:   best of $REPS"
+  echo "timing:         fastest pass of >= $REPS passes and >= 2 s per scheme"
 } > "$OUT/environment.txt"
 cat "$OUT/environment.txt"
 
@@ -45,10 +47,8 @@ run() { # <name> <keys-file> <sample-pct>
   scripts/compare_cpp.sh "$2" "$3" "$REPS" > "$OUT/$1.txt"
 }
 run email data/email.txt 10
-run email_sample1 data/email.txt 1
 run url data/url.txt 10
 run paths data/paths.txt 10
-run paper_words data/paper/words.txt 10
 run paper_wikis data/paper/wikis.txt 20
 run paper_urls data/paper/urls.txt 20
 

@@ -45,9 +45,10 @@ jobs:
   miri:
     name: Miri (unsafe code)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install nightly --profile minimal --component miri
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - run: cargo +nightly miri test --test miri_smoke
 
   lean:

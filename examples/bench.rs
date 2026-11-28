@@ -2,12 +2,14 @@
 //! newline-separated keys:
 //!
 //! ```text
-//! cargo run --release --example bench -- <keys-file> [--sample PCT] [--limit N] [--scheme NAME] [--reps N]
+//! cargo run --release --example bench -- <keys-file> [--sample PCT] [--limit N]
+//!     [--scheme NAME] [--reps N] [--min-secs S]
 //! ```
 //!
-//! The dictionary is built from a `PCT`% sample (default 1, as in the paper),
-//! then all keys are encoded in random order into a reused buffer. Times are
-//! the best of `reps` passes.
+//! The dictionary is built from a `PCT`% sample (default 1), then all keys
+//! are encoded in random order into a reused buffer. The reported time is the
+//! fastest pass over the keys, out of at least `reps` passes (default 7) and
+//! at least `S` seconds (default 2) of measurement.
 
 use std::fs;
 use std::hint::black_box;
@@ -26,12 +28,19 @@ impl Rng {
     }
 }
 
-fn best_of<F: FnMut()>(reps: usize, mut f: F) -> f64 {
+/// Duration of the fastest call of `f`, out of at least `min_passes` calls and
+/// at least `min_secs` seconds of calls. Measuring for a minimum time keeps a
+/// short burst of interference, or the first passes on a core that has not
+/// reached full speed, from deciding the result when one pass is very short.
+fn best_of<F: FnMut()>(min_passes: usize, min_secs: f64, mut f: F) -> f64 {
     let mut best = f64::INFINITY;
-    for _ in 0..reps {
+    let start = Instant::now();
+    let mut passes = 0usize;
+    while passes < min_passes || start.elapsed().as_secs_f64() < min_secs {
         let t = Instant::now();
         f();
         best = best.min(t.elapsed().as_secs_f64());
+        passes += 1;
     }
     best
 }
@@ -39,13 +48,16 @@ fn best_of<F: FnMut()>(reps: usize, mut f: F) -> f64 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: bench <keys-file> [--sample PCT] [--limit N] [--scheme NAME] [--reps N]");
+        eprintln!(
+            "usage: bench <keys-file> [--sample PCT] [--limit N] [--scheme NAME] [--reps N] [--min-secs S]"
+        );
         std::process::exit(2);
     }
     let mut sample_pct = 1.0f64;
     let mut limit: Option<usize> = None;
     let mut only: Option<String> = None;
     let mut reps = 7usize;
+    let mut min_secs = 2.0f64;
     let mut i = 2;
     while i + 1 < args.len() {
         match args[i].as_str() {
@@ -53,6 +65,7 @@ fn main() {
             "--limit" => limit = Some(args[i + 1].parse().expect("--limit")),
             "--scheme" => only = Some(args[i + 1].to_lowercase()),
             "--reps" => reps = args[i + 1].parse().expect("--reps"),
+            "--min-secs" => min_secs = args[i + 1].parse().expect("--min-secs"),
             other => panic!("unknown option {other}"),
         }
         i += 2;
@@ -131,7 +144,7 @@ fn main() {
         }
 
         let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);
-        let enc_s = best_of(reps, || {
+        let enc_s = best_of(reps, min_secs, || {
             let mut total = 0usize;
             for k in &keys {
                 buf.clear();
@@ -141,7 +154,7 @@ fn main() {
         });
 
         let mut out: Vec<u8> = Vec::with_capacity(1 << 16);
-        let dec_s = best_of(reps.min(3), || {
+        let dec_s = best_of(reps.min(3), min_secs / 2.0, || {
             let mut start = 0usize;
             for &end in &ends {
                 out.clear();

@@ -1,0 +1,18 @@
+### original C++ (efficient/HOPE)
+data/paths.txt: 144029 keys, 129.5 bytes/key, 18.7 MB; dictionary from 14403 sampled keys (10%)
+scheme          entries  dict mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       4KB   1.598   1.606      1.09       921     21.49         1 0/0 (0 identical)
+Double-Char       65536    1058KB   1.914   1.927      0.80      1258     21.84      3510 0/10262 (10262 identical)
+3-Grams           35816     420KB   2.492   2.513      8.96       112       n/a      1687 0/0 (0 identical)
+4-Grams           65352    1212KB   3.068   3.100      9.65       104       n/a      5234 0/0 (0 identical)
+ALM               65481    6817KB   2.377   2.396     11.63        86       n/a      6120 0/0 (0 identical)
+ALM-Improved      64399    6336KB   2.627   2.650     10.69        94       n/a      4466 0/0 (0 identical)
+### this crate
+data/paths.txt: 144029 keys, 129.5 bytes/key, 18.7 MB; dictionary from 14403 sampled keys (10%)
+scheme        intervals   enc mem     CPR  CPRbit enc ns/ch  enc MB/s dec ns/ch  build ms order-violations (sorted keys / key vs key+NUL)
+Single-Char         256       2KB   1.598   1.606      0.73      1369      3.73         1 0/0
+Double-Char       65792     514KB   1.956   1.969      0.52      1917      2.14         4 0/0
+3-Grams           39795     911KB   2.520   2.542      3.35       298      1.97        37 0/0
+4-Grams           65536    2209KB   3.086   3.118      4.75       211      1.92       128 0/0
+ALM               65535    5805KB   5.364   5.364      4.07       246      0.54       288 0/0
+ALM-Improved      65535    5805KB   7.196   7.376      4.10       244      0.72       287 0/0

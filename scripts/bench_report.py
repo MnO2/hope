@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Turns the raw output stored by scripts/run_benchmarks.sh into the Markdown
-tables of benchmarks/README.md.
+"""Turns the raw output stored by scripts/run_benchmarks.sh into Markdown
+tables: the summary tables of benchmarks/README.md and one table per dataset.
 
-usage: scripts/bench_report.py <results-dir>
+usage: scripts/bench_report.py <results-dir> > <results-dir>/REPORT.md
 
 Every number in the tables is copied from the raw files; the only derived
 value is the speed-up (C++ ns/char divided by Rust ns/char).
@@ -11,7 +11,7 @@ import pathlib
 import sys
 
 SCHEMES = ["Single-Char", "Double-Char", "3-Grams", "4-Grams", "ALM", "ALM-Improved"]
-ORDER = ["email", "email_sample1", "url", "paths", "paper_words", "paper_wikis", "paper_urls", "binary_nul"]
+ORDER = ["email", "url", "paths", "paper_wikis", "paper_urls", "binary_nul"]
 
 
 def parse(path):
@@ -55,8 +55,12 @@ def parse(path):
     return info, sections
 
 
-def cell(row, key):
-    return "did not finish" if row is None else str(row[key])
+def load(directory):
+    """Parses every dataset file of a results directory, in display order."""
+    directory = pathlib.Path(directory)
+    names = [p.stem for p in directory.glob("*.txt") if p.stem != "environment"]
+    names.sort(key=lambda n: (ORDER.index(n) if n in ORDER else len(ORDER), n))
+    return {name: parse(directory / f"{name}.txt") for name in names}
 
 
 def speedup(cpp, rust):
@@ -65,72 +69,92 @@ def speedup(cpp, rust):
     return f"{float(cpp['ns']) / float(rust['ns']):.1f}×"
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    directory = pathlib.Path(sys.argv[1])
-    names = [p.stem for p in directory.glob("*.txt") if p.stem != "environment"]
-    names.sort(key=lambda n: (ORDER.index(n) if n in ORDER else len(ORDER), n))
-    results = {name: parse(directory / f"{name}.txt") for name in names}
-
-    print("## Encoding speed-up over the original (C++ ns/char ÷ Rust ns/char)\n")
-    print("| Scheme | " + " | ".join(names) + " |")
-    print("|---|" + "---:|" * len(names))
+def matrix(results, cell):
+    """One row per scheme, one column per dataset."""
+    names = list(results)
+    lines = ["| Scheme | " + " | ".join(f"`{n}`" for n in names) + " |", "|---|" + "---:|" * len(names)]
     for s in SCHEMES:
-        cells = [speedup(results[n][1]["cpp"].get(s), results[n][1]["rust"].get(s)) for n in names]
-        print(f"| {s} | " + " | ".join(cells) + " |")
+        cells = [cell(results[n][1]["cpp"].get(s), results[n][1]["rust"].get(s)) for n in names]
+        lines.append(f"| {s} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
 
-    print("\n## Compression rate (original → this crate)\n")
-    print("| Scheme | " + " | ".join(names) + " |")
-    print("|---|" + "---:|" * len(names))
+
+def speedup_matrix(results):
+    return matrix(results, speedup)
+
+
+def cpr_matrix(results):
+    return matrix(results, lambda cpp, rust: f"{cpp['cpr'] if cpp else '–'} → {rust['cpr']}")
+
+
+def dataset_table(sections):
+    lines = [
+        "| Scheme | Entries C++ | Entries Rust | Encode ns/char C++ | Encode ns/char Rust | Speed-up "
+        "| CPR C++ | CPR Rust | Build ms C++ | Build ms Rust | Decode ns/char C++ | Decode ns/char Rust "
+        "| Memory C++ | Memory Rust |",
+        "|---|" + "---:|" * 13,
+    ]
     for s in SCHEMES:
-        cells = []
-        for n in names:
-            cpp, rust = results[n][1]["cpp"].get(s), results[n][1]["rust"].get(s)
-            cells.append(f"{cell(cpp, 'cpr') if cpp else '–'} → {cell(rust, 'cpr')}")
-        print(f"| {s} | " + " | ".join(cells) + " |")
-
-    for n in names:
-        info, sections = results[n]
-        print(f"\n## {n}\n")
-        print(f"`{info}`\n")
-        print(
-            "| Scheme | Entries C++ | Entries Rust | Encode ns/char C++ | Encode ns/char Rust | Speed-up "
-            "| CPR C++ | CPR Rust | Build ms C++ | Build ms Rust | Decode ns/char C++ | Decode ns/char Rust "
-            "| Memory C++ | Memory Rust |"
+        cpp, rust = sections["cpp"].get(s), sections["rust"].get(s)
+        if cpp is None:
+            c = ["did not finish"] + ["–"] * 5
+        else:
+            c = [str(cpp["entries"]), cpp["ns"], cpp["cpr"], cpp["build"], cpp["dec"], cpp["mem"]]
+        lines.append(
+            f"| {s} | {c[0]} | {rust['entries']} | {c[1]} | {rust['ns']} | {speedup(cpp, rust)} "
+            f"| {c[2]} | {rust['cpr']} | {c[3]} | {rust['build']} | {c[4]} | {rust['dec']} "
+            f"| {c[5]} | {rust['mem']} |"
         )
-        print("|---|" + "---:|" * 13)
-        for s in SCHEMES:
-            cpp, rust = sections["cpp"].get(s), sections["rust"].get(s)
-            if cpp is None:
-                cpp_cells = ["did not finish"] + ["–"] * 5
-            else:
-                cpp_cells = [str(cpp["entries"]), cpp["ns"], cpp["cpr"], cpp["build"], cpp["dec"], cpp["mem"]]
-            print(
-                f"| {s} | {cpp_cells[0]} | {rust['entries']} | {cpp_cells[1]} | {rust['ns']} | {speedup(cpp, rust)} "
-                f"| {cpp_cells[2]} | {rust['cpr']} | {cpp_cells[3]} | {rust['build']} | {cpp_cells[4]} | {rust['dec']} "
-                f"| {cpp_cells[5]} | {rust['mem']} |"
-            )
+    return "\n".join(lines)
 
-    print("\n## Order checks\n")
-    print(
+
+def order_table(results):
+    lines = [
         "| Dataset | Scheme | C++: adjacent sorted keys not strictly increasing "
-        "| C++: `k`, `k+NUL` not strictly increasing (identical) | Rust: both checks |"
-    )
-    print("|---|---|---:|---:|---:|")
+        "| C++: `k`, `k+NUL` not strictly increasing (identical) | Rust: both checks |",
+        "|---|---|---:|---:|---:|",
+    ]
     clean = 0
-    for n in names:
-        _, sections = results[n]
+    for n, (_, sections) in results.items():
         for s in SCHEMES:
             cpp, rust = sections["cpp"].get(s), sections["rust"].get(s)
             rust_cell = f"{rust['sorted_bad']} / {rust['nul_bad']}"
             if cpp is None:
-                print(f"| {n} | {s} | did not finish | did not finish | {rust_cell} |")
+                lines.append(f"| `{n}` | {s} | did not finish | did not finish | {rust_cell} |")
             elif cpp["sorted_bad"] or cpp["nul_bad"] or rust["sorted_bad"] or rust["nul_bad"]:
-                print(f"| {n} | {s} | {cpp['sorted_bad']} | {cpp['nul_bad']} ({cpp['nul_same']}) | {rust_cell} |")
+                lines.append(
+                    f"| `{n}` | {s} | {cpp['sorted_bad']} | {cpp['nul_bad']} ({cpp['nul_same']}) | {rust_cell} |"
+                )
             else:
                 clean += 1
-    print(f"\nThe other {clean} dataset/scheme combinations have no violation in either implementation.")
+    lines.append("")
+    lines.append(f"The other {clean} dataset/scheme combinations have no violation in either implementation.")
+    return "\n".join(lines)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    directory = pathlib.Path(sys.argv[1])
+    results = load(directory)
+    print(f"# Benchmark report: {directory.name}\n")
+    print("Generated by `scripts/bench_report.py` from the raw files in this directory.")
+    print("\"C++\" is the original implementation, \"Rust\" is this crate.\n")
+    env = directory / "environment.txt"
+    if env.exists():
+        print("```text")
+        print(env.read_text().rstrip())
+        print("```\n")
+    print("## Encoding speed-up over the original (C++ ns/char ÷ Rust ns/char)\n")
+    print(speedup_matrix(results))
+    print("\n## Compression rate (original → this crate)\n")
+    print(cpr_matrix(results))
+    for n, (info, sections) in results.items():
+        print(f"\n## `{n}`\n")
+        print(f"`{info}`\n")
+        print(dataset_table(sections))
+    print("\n## Order checks\n")
+    print(order_table(results))
 
 
 if __name__ == "__main__":

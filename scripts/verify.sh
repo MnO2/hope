@@ -5,7 +5,9 @@
 #      error, on any `sorry`, and on any axiom other than Lean's three standard
 #      ones (propext, Quot.sound, Classical.choice);
 #   3. dictionaries and encodings produced by the Rust library are replayed
-#      through the verified Lean model (`check` + `encodeBytes` + `decode`).
+#      through the verified Lean model (`check` + `encodeBytes` + `decode`);
+#   4. the replay tool must reject the hand-made invalid inputs in
+#      lean/testdata.
 #
 # usage: scripts/verify.sh [keys-file] [dict-size-limit]
 #
@@ -59,4 +61,13 @@ echo "== export from Rust, replay in Lean (limit $LIMIT)"
 rm -rf "$OUT"
 cargo run --release --quiet --example export_lean -- "$OUT" "$KEYS" "$LIMIT"
 (cd lean && lake exe hope_check ../"$OUT"/*.txt)
+
+echo "== hope_check must reject the negative examples"
+for f in lean/testdata/bad_*.txt; do
+  if (cd lean && lake exe hope_check "testdata/$(basename "$f")") > /dev/null 2>&1; then
+    echo "hope_check accepted $f" >&2
+    exit 1
+  fi
+  echo "rejected $(basename "$f")"
+done
 echo "== all checks passed"
