@@ -1,0 +1,336 @@
+//! End-to-end properties of every scheme, on adversarial and realistic keys:
+//!
+//! * the fast encoder agrees bit-for-bit with the reference encoder;
+//! * encoding is strictly order-preserving on the padded bytes;
+//! * decoding inverts encoding;
+//! * built dictionaries pass validation and survive serialization.
+
+use hope::{Code, DictError, Dictionary, Hope, Scheme};
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+const WORDS: &[&str] = &[
+    "the", "there", "then", "thin", "ing", "ion", "tion", "http://", "https://", "www.", ".com", ".org", ".net", "/index", ".html",
+    "user", "admin", "mail", "@", "gmail", "yahoo", "example", "com.", "org.", "wiki", "pedia", "a", "an", "and", "of", "in", "to",
+    "data", "base", "key", "value", "store", "tree", "trie", "hash", "sort", "0", "1", "2", "2020", "2026", "_", "-", "/", ".", "?id=",
+    "Alice", "Bob", "Carol", "Zürich", "東京", "naïve",
+];
+
+/// Keys that look like the data a dictionary is trained on.
+fn wordy_keys(rng: &mut Rng, n: usize) -> Vec<Vec<u8>> {
+    (0..n)
+        .map(|_| {
+            let parts = 1 + rng.below(6);
+            let mut k = Vec::new();
+            for _ in 0..parts {
+                k.extend_from_slice(WORDS[rng.below(WORDS.len())].as_bytes());
+            }
+            k
+        })
+        .collect()
+}
+
+/// Keys designed to hit interval edges: tiny alphabets full of 0x00 and 0xFF,
+/// boundary strings with one byte nudged, prefixes of each other.
+fn nasty_keys(rng: &mut Rng, hope: &Hope, n: usize) -> Vec<Vec<u8>> {
+    let dict = hope.dictionary();
+    let alphabets: [&[u8]; 4] = [&[0], &[0, 1], &[0, 255], &[254, 255, 0, 97]];
+    let mut keys: Vec<Vec<u8>> = vec![vec![], vec![0], vec![255], vec![0, 0], vec![255, 255, 255, 255, 255]];
+    for _ in 0..n {
+        match rng.below(4) {
+            0 => {
+                let a = alphabets[rng.below(alphabets.len())];
+                let len = rng.below(12);
+                keys.push((0..len).map(|_| a[rng.below(a.len())]).collect());
+            }
+            1 => {
+                let len = rng.below(20);
+                keys.push((0..len).map(|_| rng.next() as u8).collect());
+            }
+            2 => {
+                // A boundary, possibly truncated, extended or nudged.
+                let mut k = dict.boundary(rng.below(dict.len())).to_vec();
+                match rng.below(5) {
+                    0 => k.push(0),
+                    1 => k.push(255),
+                    2 => {
+                        k.pop();
+                    }
+                    3 => {
+                        let i = rng.below(k.len());
+                        k[i] = k[i].wrapping_add(if rng.below(2) == 0 { 1 } else { 255 });
+                    }
+                    _ => {}
+                }
+                keys.push(k);
+            }
+            _ => {
+                // Concatenated boundaries: exercises symbol-to-symbol hand-over.
+                let mut k = Vec::new();
+                for _ in 0..1 + rng.below(4) {
+                    k.extend_from_slice(dict.boundary(rng.below(dict.len())));
+                }
+                keys.push(k);
+            }
+        }
+    }
+    keys
+}
+
+fn build(scheme: Scheme, limit: usize, samples: &[Vec<u8>]) -> Hope {
+    Hope::builder(scheme).dict_size_limit(limit).build(samples).unwrap()
+}
+
+fn check_keys(hope: &Hope, keys: &mut Vec<Vec<u8>>, what: &str) {
+    let dict = hope.dictionary();
+    keys.sort();
+    keys.dedup();
+    let mut buf = Vec::new();
+    let mut prev: Option<Vec<u8>> = None;
+    for key in keys.iter() {
+        let enc = hope.encode(key);
+        // fast == reference
+        assert_eq!(enc, dict.encode_reference(key), "{what}: fast/reference mismatch for {key:?}");
+        // encode_into agrees and reports the exact bit length
+        buf.clear();
+        buf.extend_from_slice(b"prefix");
+        let bits = hope.encode_into(key, &mut buf);
+        assert_eq!(&buf[6..], &enc[..], "{what}: encode_into mismatch for {key:?}");
+        assert_eq!(bits, dict.encode_bits(key).len(), "{what}: bit length for {key:?}");
+        assert!(enc.len() <= hope.max_encoded_len(key.len()));
+        // strictly increasing (keys are sorted and distinct)
+        if let Some(p) = &prev {
+            assert!(p < &enc, "{what}: order broken before {key:?}");
+        }
+        // round trip
+        assert_eq!(&hope.decode(&enc).unwrap(), key, "{what}: round trip for {key:?}");
+        prev = Some(enc);
+    }
+}
+
+#[test]
+fn all_schemes_all_properties() {
+    let mut rng = Rng(0xC0FFEE);
+    let samples = wordy_keys(&mut rng, 4000);
+    for scheme in Scheme::ALL {
+        for limit in [256, 700, 4096, 65536] {
+            if matches!(scheme, Scheme::SingleChar | Scheme::DoubleChar) && limit != 256 {
+                continue;
+            }
+            let hope = build(scheme, limit, &samples);
+            let what = format!("{scheme} limit {limit}");
+            hope.dictionary().validate().unwrap();
+            if !matches!(scheme, Scheme::SingleChar | Scheme::DoubleChar) {
+                assert!(hope.dictionary().len() <= limit, "{what}: {} intervals", hope.dictionary().len());
+            }
+            let mut keys = wordy_keys(&mut rng, 3000);
+            keys.extend(nasty_keys(&mut rng, &hope, 6000));
+            check_keys(&hope, &mut keys, &what);
+        }
+    }
+}
+
+#[test]
+fn empty_and_tiny_samples() {
+    let mut rng = Rng(5);
+    let empty: Vec<Vec<u8>> = Vec::new();
+    let tiny = vec![b"a".to_vec()];
+    for scheme in Scheme::ALL {
+        for samples in [&empty, &tiny] {
+            let hope = Hope::builder(scheme).build(samples).unwrap();
+            let mut keys = wordy_keys(&mut rng, 300);
+            keys.extend(nasty_keys(&mut rng, &hope, 1500));
+            check_keys(&hope, &mut keys, &format!("{scheme} with {} samples", samples.len()));
+        }
+    }
+}
+
+#[test]
+fn binary_samples() {
+    // Samples that are not text at all, including long runs of 0x00 / 0xFF.
+    let mut rng = Rng(77);
+    let samples: Vec<Vec<u8>> = (0..3000)
+        .map(|i| {
+            let len = 1 + rng.below(24);
+            match i % 3 {
+                0 => (0..len).map(|_| rng.next() as u8).collect(),
+                1 => (0..len).map(|_| [0u8, 255][rng.below(2)]).collect(),
+                _ => (0..len).map(|_| 250 + rng.below(6) as u8).collect(),
+            }
+        })
+        .collect();
+    for scheme in Scheme::ALL {
+        let hope = build(scheme, 2048, &samples);
+        let mut keys = samples.clone();
+        keys.extend(nasty_keys(&mut rng, &hope, 4000));
+        check_keys(&hope, &mut keys, &format!("{scheme} on binary samples"));
+    }
+}
+
+#[test]
+fn long_keys() {
+    let mut rng = Rng(123);
+    let samples = wordy_keys(&mut rng, 2000);
+    for scheme in Scheme::ALL {
+        let hope = build(scheme, 4096, &samples);
+        let mut keys: Vec<Vec<u8>> = (0..40)
+            .map(|i| {
+                let len = 200 + rng.below(5000);
+                match i % 3 {
+                    0 => (0..len).map(|_| rng.next() as u8).collect(),
+                    1 => vec![255u8; len],
+                    _ => {
+                        let mut k = Vec::new();
+                        while k.len() < len {
+                            k.extend_from_slice(WORDS[rng.below(WORDS.len())].as_bytes());
+                        }
+                        k
+                    }
+                }
+            })
+            .collect();
+        check_keys(&hope, &mut keys, &format!("{scheme} long keys"));
+    }
+}
+
+#[test]
+fn serialization_round_trip_and_rejection() {
+    let mut rng = Rng(9);
+    let samples = wordy_keys(&mut rng, 2000);
+    for scheme in Scheme::ALL {
+        let hope = build(scheme, 1024, &samples);
+        let bytes = hope.to_bytes();
+        let loaded = Hope::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.dictionary(), hope.dictionary());
+        for key in wordy_keys(&mut rng, 500) {
+            assert_eq!(loaded.encode(&key), hope.encode(&key));
+        }
+        // Truncations are rejected.
+        for cut in [0, 3, 15, bytes.len() / 2, bytes.len() - 1] {
+            assert!(Hope::from_bytes(&bytes[..cut]).is_err());
+        }
+        // Random single-byte corruptions either fail validation or still give
+        // a valid dictionary; they must never be accepted as an invalid one.
+        for _ in 0..300 {
+            let mut bad = bytes.clone();
+            let i = rng.below(bad.len());
+            bad[i] ^= 1 << rng.below(8);
+            if let Ok(h) = Hope::from_bytes(&bad) {
+                h.dictionary().validate().unwrap();
+                let mut keys = wordy_keys(&mut rng, 30);
+                check_keys(&h, &mut keys, "corrupted-but-valid dictionary");
+            }
+        }
+    }
+}
+
+#[test]
+fn hand_made_dictionaries() {
+    let c = |bits: u32, len: u32| Code::new(bits, len).unwrap();
+    // 256 one-byte intervals with 9-bit codes i + 1.
+    let ok: Vec<(Vec<u8>, usize, Code)> = (0..256u32).map(|i| (vec![i as u8], 1, c(i + 1, 9))).collect();
+    let dict = Dictionary::from_intervals(ok.clone()).unwrap();
+    let hope = Hope::from_dictionary(dict).unwrap();
+    assert_eq!(hope.encode(b"\x00"), vec![0b0000_0000, 0b1000_0000]);
+    assert_eq!(hope.decode(&hope.encode(b"hello")).unwrap(), b"hello");
+
+    // An all-zero code would make "a" and "a\0" collide after padding.
+    let mut bad = ok.clone();
+    bad[0].2 = c(0, 9);
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::ZeroCode { index: 0 });
+
+    // A hole in the key space.
+    let mut bad = ok.clone();
+    bad.remove(100);
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 99 });
+
+    // Keys below the first boundary.
+    let mut bad = ok.clone();
+    bad.remove(0);
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::FirstBoundary);
+
+    // Boundaries out of order: swapping two entries first shows up as a hole
+    // (interval 6 would have to stretch to "\x08"), a repeated boundary as
+    // an ordering error.
+    let mut bad = ok.clone();
+    bad.swap(7, 8);
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 6 });
+    let mut bad = ok.clone();
+    bad[8].0 = vec![7];
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::BoundaryOrder { index: 7 });
+
+    // Codes out of order.
+    let mut bad = ok.clone();
+    bad[8].2 = c(8, 9);
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::CodeOrder { index: 7 });
+
+    // A code that is a prefix of the next one.
+    let mut bad = ok.clone();
+    bad[3].2 = c(0b0000_0010, 8); // prefix of 000000101 (= 5)
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::CodeOrder { index: 3 });
+
+    // A symbol longer than what the interval shares: [a, b) with symbol "ab".
+    let mut bad = ok.clone();
+    bad[97] = (b"ab".to_vec(), 2, c(98, 9));
+    assert!(Dictionary::from_intervals(bad).is_err());
+
+    // The last interval must be closed off by an all-0xFF symbol.
+    let mut bad = ok.clone();
+    bad.pop();
+    assert_eq!(Dictionary::from_intervals(bad).unwrap_err(), DictError::SymbolNotCommonPrefix { index: 254 });
+}
+
+#[test]
+fn decode_rejects_garbage() {
+    let mut rng = Rng(31);
+    let samples = wordy_keys(&mut rng, 1000);
+    for scheme in Scheme::ALL {
+        let hope = build(scheme, 1024, &samples);
+        // Arbitrary bytes must never panic. (They may decode: the decoder
+        // checks that the input is a sequence of code words, not that it is
+        // the encoding the encoder would have chosen.)
+        let mut accepted = 0;
+        for _ in 0..5000 {
+            let len = rng.below(12);
+            let junk: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            accepted += hope.decode(&junk).is_ok() as usize;
+        }
+        assert!(accepted < 5000, "{scheme}: nothing was rejected");
+        // Trailing zero bytes are not part of any encoding.
+        let mut enc = hope.encode(b"example");
+        enc.push(0);
+        assert!(hope.decode(&enc).is_err());
+    }
+}
+
+#[test]
+fn compresses_text() {
+    let mut rng = Rng(2024);
+    let samples = wordy_keys(&mut rng, 20000);
+    let test = wordy_keys(&mut rng, 5000);
+    let raw: usize = test.iter().map(|k| k.len()).sum();
+    for scheme in Scheme::ALL {
+        let hope = Hope::builder(scheme).build(&samples).unwrap();
+        let enc: usize = test.iter().map(|k| hope.encode(k).len()).sum();
+        let rate = raw as f64 / enc as f64;
+        assert!(rate > 1.2, "{scheme}: compression rate only {rate:.2}");
+    }
+}
+
+#[test]
+fn hope_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Hope>();
+}

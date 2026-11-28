@@ -1,0 +1,10 @@
+name = "hope_spec"
+version = "0.1.0"
+defaultTargets = ["HopeSpec", "hope_check"]
+
+[[lean_lib]]
+name = "HopeSpec"
+
+[[lean_exe]]
+name = "hope_check"
+root = "Main"
