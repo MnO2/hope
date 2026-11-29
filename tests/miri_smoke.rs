@@ -8,7 +8,7 @@
 //! Double-Char is left out under Miri only because building its 65 792-entry
 //! table is slow in the interpreter; it shares the writer with Single-Char.
 
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 #[test]
 fn encode_decode_smoke() {

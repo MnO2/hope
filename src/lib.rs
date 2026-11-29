@@ -14,7 +14,7 @@
 //! *Order-Preserving Key Compression for In-Memory Search Trees*, SIGMOD 2020.
 //!
 //! ```
-//! use hope::{Hope, Scheme};
+//! use hope_encoder::{Hope, Scheme};
 //!
 //! let samples = ["com.example/index", "com.example/about", "org.sample/home"];
 //! let hope = Hope::builder(Scheme::DoubleChar).build(&samples).unwrap();
@@ -34,7 +34,7 @@
 //! returns the exact length in bits:
 //!
 //! ```
-//! use hope::{Hope, Scheme};
+//! use hope_encoder::{Hope, Scheme};
 //!
 //! let samples = ["com.example/index", "com.example/about", "org.sample/home"];
 //! let hope = Hope::builder(Scheme::ThreeGrams)

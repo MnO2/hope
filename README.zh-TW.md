@@ -1,6 +1,8 @@
-# hope
+# hope-encoder
 
 [![CI](https://github.com/MnO2/hope/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/hope/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/hope-encoder.svg)](https://crates.io/crates/hope-encoder)
+[![docs.rs](https://docs.rs/hope-encoder/badge.svg)](https://docs.rs/hope-encoder)
 
 保序的字串 key 壓縮器：以 Rust 實作，正確性由 Lean 4 機器驗證。
 
@@ -27,15 +29,16 @@ a < b   若且唯若   encode(a) < encode(b)        （兩邊都是 memcmp 式�
 
 ## 快速開始
 
-這個 crate 沒有發布到 crates.io，請直接依賴 repository：
+這個 crate 以 [`hope-encoder`](https://crates.io/crates/hope-encoder) 的名字發佈在 crates.io
+（`hope` 這個名字已經被別人使用）：
 
 ```toml
 [dependencies]
-hope = { git = "https://github.com/MnO2/hope" }
+hope-encoder = "0.1"
 ```
 
 ```rust
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 // 1. 用抽樣的 key 建字典。抽樣只影響壓縮率，不影響正確性。
 let samples = ["com.example/index", "com.example/about", "org.sample/home"];
@@ -63,11 +66,7 @@ assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
 cargo run --release --example btree_index
 ```
 
-API 文件：
-
-```bash
-cargo doc --open
-```
+API 文件在 [docs.rs](https://docs.rs/hope-encoder)。
 
 ## 六種方案
 

@@ -15,7 +15,7 @@ use std::fs;
 use std::hint::black_box;
 use std::time::Instant;
 
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 struct Rng(u64);
 

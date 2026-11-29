@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 fn main() {
     let keys: Vec<String> = (0..2000)

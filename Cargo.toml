@@ -1,5 +1,5 @@
 [package]
-name = "hope"
+name = "hope-encoder"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
@@ -9,7 +9,9 @@ repository = "https://github.com/MnO2/hope"
 readme = "README.md"
 keywords = ["compression", "order-preserving", "dictionary", "index", "search-tree"]
 categories = ["compression", "data-structures", "database-implementations"]
-exclude = ["/.github", "/benchmarks/results", "/data", "/lean/.lake", "/target"]
+# The crate ships the library, its tests and examples, and the Lean proofs.
+# Benchmark tooling and results stay in the repository.
+exclude = ["/.github", "/benchmarks", "/scripts", "/data", "/lean/.lake", "/target", ".gitignore"]
 
 [dependencies]
 

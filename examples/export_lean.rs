@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 struct Rng(u64);
 

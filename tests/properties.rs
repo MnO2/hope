@@ -5,7 +5,7 @@
 //! * decoding inverts encoding;
 //! * built dictionaries pass validation and survive serialization.
 
-use hope::{Code, DictError, Dictionary, Hope, Scheme};
+use hope_encoder::{Code, DictError, Dictionary, Hope, Scheme};
 
 struct Rng(u64);
 

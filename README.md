@@ -1,6 +1,8 @@
-# hope
+# hope-encoder
 
 [![CI](https://github.com/MnO2/hope/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/hope/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/hope-encoder.svg)](https://crates.io/crates/hope-encoder)
+[![docs.rs](https://docs.rs/hope-encoder/badge.svg)](https://docs.rs/hope-encoder)
 
 Order-preserving compression for string keys, written in Rust, with correctness
 proofs machine-checked in Lean 4.
@@ -34,15 +36,16 @@ It is an independent implementation and shares no code with the original.
 
 ## Quick start
 
-The crate is not on crates.io; depend on the repository:
+The crate is published as [`hope-encoder`](https://crates.io/crates/hope-encoder)
+(the name `hope` was already taken on crates.io):
 
 ```toml
 [dependencies]
-hope = { git = "https://github.com/MnO2/hope" }
+hope-encoder = "0.1"
 ```
 
 ```rust
-use hope::{Hope, Scheme};
+use hope_encoder::{Hope, Scheme};
 
 // 1. Build a dictionary from a sample of the keys. The sample only affects
 //    the compression rate, never correctness.
@@ -72,11 +75,7 @@ assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
 cargo run --release --example btree_index
 ```
 
-API documentation:
-
-```bash
-cargo doc --open
-```
+API documentation is on [docs.rs](https://docs.rs/hope-encoder).
 
 ## The six schemes
 
