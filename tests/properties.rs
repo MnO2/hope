@@ -3,9 +3,12 @@
 //! * the fast encoder agrees bit-for-bit with the reference encoder;
 //! * encoding is strictly order-preserving on the padded bytes;
 //! * decoding inverts encoding;
+//! * the decoder accepts and rejects the same inputs as a reference decoder;
 //! * built dictionaries pass validation and survive serialization.
 
-use hope_encoder::{Code, DictError, Dictionary, Hope, Scheme};
+use std::collections::HashMap;
+
+use hope_encoder::{Code, DictError, Dictionary, Hope, Scheme, MAX_CODE_LEN};
 
 struct Rng(u64);
 
@@ -352,26 +355,88 @@ fn hand_made_dictionaries() {
     );
 }
 
+/// Reference decoder, written from the documented contract of `Hope::decode`:
+/// the input must be a sequence of code words followed by fewer than eight zero
+/// bits. Returns the key, or the bit offset at which that stops being true.
+fn decode_reference(
+    dict: &Dictionary,
+    index: &HashMap<(u32, u32), usize>,
+    enc: &[u8],
+) -> Result<Vec<u8>, usize> {
+    let bits: Vec<u32> = enc
+        .iter()
+        .flat_map(|&b| (0..8).rev().map(move |i| (b as u32 >> i) & 1))
+        .collect();
+    let mut key = Vec::new();
+    let mut pos = 0;
+    'next_code: loop {
+        let rest = &bits[pos..];
+        // Every code contains a 1 bit, so padding cannot be mistaken for one.
+        if rest.len() < 8 && rest.iter().all(|&b| b == 0) {
+            return Ok(key);
+        }
+        let mut word = 0;
+        for (i, &b) in rest.iter().take(MAX_CODE_LEN as usize).enumerate() {
+            word = (word << 1) | b;
+            let len = i as u32 + 1;
+            if let Some(&interval) = index.get(&(len, word)) {
+                key.extend_from_slice(dict.symbol(interval));
+                pos += len as usize;
+                continue 'next_code;
+            }
+        }
+        return Err(pos);
+    }
+}
+
 #[test]
-fn decode_rejects_garbage() {
+fn decoder_matches_reference() {
+    // Encodings, damaged encodings and junk: the decoder must accept exactly
+    // what the contract allows and report the right offset for the rest. (It
+    // checks that the input is a sequence of code words, not that it is the
+    // encoding the encoder would have chosen.)
     let mut rng = Rng(31);
     let samples = wordy_keys(&mut rng, 1000);
     for scheme in Scheme::ALL {
         let hope = build(scheme, 1024, &samples);
-        // Arbitrary bytes must never panic. (They may decode: the decoder
-        // checks that the input is a sequence of code words, not that it is
-        // the encoding the encoder would have chosen.)
-        let mut accepted = 0;
-        for _ in 0..5000 {
-            let len = rng.below(12);
-            let junk: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
-            accepted += hope.decode(&junk).is_ok() as usize;
+        let dict = hope.dictionary();
+        let index: HashMap<(u32, u32), usize> = dict
+            .iter()
+            .enumerate()
+            .map(|(i, iv)| ((iv.code.len(), iv.code.bits()), i))
+            .collect();
+        let mut inputs: Vec<Vec<u8>> = vec![vec![], vec![0], vec![0, 0], vec![255; 9]];
+        for _ in 0..2000 {
+            let len = rng.below(24);
+            inputs.push((0..len).map(|_| rng.next() as u8).collect());
         }
-        assert!(accepted < 5000, "{scheme}: nothing was rejected");
-        // Trailing zero bytes are not part of any encoding.
-        let mut enc = hope.encode(b"example");
-        enc.push(0);
-        assert!(hope.decode(&enc).is_err());
+        let mut keys = wordy_keys(&mut rng, 1000);
+        keys.extend(nasty_keys(&mut rng, &hope, 1000));
+        for key in &keys {
+            let enc = hope.encode(key);
+            let mut longer = enc.clone();
+            longer.push(0);
+            inputs.push(longer);
+            if !enc.is_empty() {
+                inputs.push(enc[..rng.below(enc.len())].to_vec());
+                let mut flipped = enc.clone();
+                flipped[rng.below(enc.len())] ^= 1 << rng.below(8);
+                inputs.push(flipped);
+            }
+            inputs.push(enc);
+        }
+        let mut rejected = 0;
+        for input in &inputs {
+            let expected = decode_reference(dict, &index, input);
+            rejected += expected.is_err() as usize;
+            assert_eq!(
+                hope.decode(input).map_err(|e| e.bit_offset),
+                expected,
+                "{scheme}: decoding {input:?}"
+            );
+        }
+        // Both outcomes must have been exercised.
+        assert!(rejected > 1000 && inputs.len() - rejected > 1000);
     }
 }
 

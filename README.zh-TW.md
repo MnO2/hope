@@ -131,6 +131,7 @@ HOPE 的正確性只靠字典的兩個性質。**完整**：任何輸入都落�
   抽樣的 key 還必須能由 `decodeBytes` 還原。
 - [`tests/properties.rs`](tests/properties.rs) 把快速編碼器與參考編碼器（`Dictionary::encode_reference`，
   直接對應 Lean 模型）逐 bit 比對，檢查排序後的 key 編碼嚴格遞增，並檢查解碼能還原。
+  解碼器也與一個參考解碼器比對，輸入包含正常、損壞與隨機的編碼，連拒絕哪些輸入、在第幾個 bit 拒絕都必須一致。
   測資包含全是 `0x00`／`0xFF` 的 key、區間邊界前後一格的 key、互為前綴的 key、二進位樣本、空樣本、
   數 KB 長的 key，以及被竄改的序列化字典。
 - Garsia–Wachs 的輸出與 O(n³) 動態規劃算出的最佳 alphabetic tree 成本比對（4,000 組隨機權重）。

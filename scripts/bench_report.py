@@ -16,7 +16,8 @@ ORDER = ["email", "url", "paths", "paper_wikis", "paper_urls", "binary_nul"]
 
 def parse(path):
     """Returns (description line, {"cpp": rows, "rust": rows}); a row is a
-    dict, or None for a scheme that did not finish."""
+    dict, or None for a scheme that did not finish in time. A scheme that failed
+    or is missing is an error: it must not end up in a table as a timeout."""
     sections = {"cpp": {}, "rust": {}}
     current = None
     info = ""
@@ -39,6 +40,8 @@ def parse(path):
         if "did not finish" in line:
             current[fields[0]] = None
             continue
+        if fields[1] == "failed":
+            sys.exit(f"{path}: {line}")
         sorted_bad, nul_bad = fields[9].split("/")
         current[fields[0]] = {
             "entries": int(fields[1]),
@@ -52,6 +55,10 @@ def parse(path):
             # Only the C++ driver prints how many of the pairs are identical.
             "nul_same": int(fields[10].lstrip("(")) if len(fields) > 10 else 0,
         }
+    for name, rows in sections.items():
+        missing = [s for s in SCHEMES if s not in rows]
+        if missing:
+            sys.exit(f"{path}: no {name} result for {', '.join(missing)}")
     return info, sections
 
 

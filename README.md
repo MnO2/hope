@@ -155,7 +155,9 @@ are tied to the model by tests:
 - [`tests/properties.rs`](tests/properties.rs) compares the fast encoder bit
   for bit with a reference encoder (`Dictionary::encode_reference`, a direct
   transcription of the Lean model), checks that sorted keys encode to strictly
-  increasing bytes, and checks round trips. The inputs include keys made of
+  increasing bytes, and checks round trips. On valid, damaged and random
+  encodings it compares the decoder with a reference decoder, including what
+  is rejected and at which bit. The inputs include keys made of
   `0x00` and `0xFF`, keys one step to either side of an interval boundary,
   keys that are prefixes of each other, binary samples, empty samples, keys of
   several kilobytes and corrupted serialized dictionaries.

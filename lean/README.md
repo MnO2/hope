@@ -57,13 +57,23 @@ lake exe hope_check testdata/sample_single.txt testdata/sample_gram.txt
 
 `hope_check FILE...` runs `check` on the dictionary of each file, recomputes
 `encodeBytes` for every key and compares it with the exported bytes, and checks
-the `decodeBytes` round trip on the first 50 keys. It prints one line per file
-and exits with status 1 if a dictionary is rejected, an encoding differs or a
-round trip fails. The `testdata/bad_*.txt` files are negative examples that
-must fail.
+the `decodeBytes` round trip on the first 50 keys. It prints one line per file.
+The exit status tells the reasons for a failure apart (with several files, it
+is the one of the first file that failed):
+
+| Status | Meaning |
+| ---: | --- |
+| 0 | every dictionary is accepted and every encoding matches |
+| 10 | `check` rejected a dictionary |
+| 11 | an encoding differs, or a round trip fails |
+| 12 | a file is missing or malformed, so nothing was checked |
+
+The `testdata/bad_*.txt` files are negative examples; `scripts/verify.sh` lists
+the status each of them must give.
 
 From the repository root, `scripts/verify.sh` rebuilds the proofs from scratch,
-fails on any `sorry` or non-standard axiom, exports dictionaries and encodings
+fails on any warning (such as a `sorry`), on a main theorem missing from the
+axiom audit and on any non-standard axiom, exports dictionaries and encodings
 from the Rust library and replays them with `hope_check`.
 
 Export format (text):

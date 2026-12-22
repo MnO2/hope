@@ -2,12 +2,13 @@
 # End-to-end verification:
 #   1. Rust unit, property and doc tests;
 #   2. the Lean proofs are rebuilt from scratch; the run fails on a build
-#      error, on any `sorry`, and on any axiom other than Lean's three standard
-#      ones (propext, Quot.sound, Classical.choice);
+#      error, on any warning (an unproved `sorry` is one), when the axiom audit
+#      does not cover exactly the theorems listed below, and on any axiom other
+#      than Lean's three standard ones (propext, Quot.sound, Classical.choice);
 #   3. dictionaries and encodings produced by the Rust library are replayed
 #      through the verified Lean model (`check` + `encodeBytes` + `decode`);
-#   4. the replay tool must reject the hand-made invalid inputs in
-#      lean/testdata.
+#   4. the replay tool must give the expected verdict, for the expected reason,
+#      on every hand-made input in lean/testdata.
 #
 # usage: scripts/verify.sh [keys-file] [dict-size-limit]
 #
@@ -30,44 +31,77 @@ cargo test --release --quiet
 echo "== lake build (clean)"
 rm -rf lean/.lake/build
 mkdir -p target
-if ! (cd lean && lake build) > "$LOG" 2>&1; then
+if ! (cd lean && lake build --wfail) > "$LOG" 2>&1; then
   cat "$LOG"
   echo "lake build failed" >&2
   exit 1
 fi
 cat "$LOG"
-# A proof with a hole compiles with a warning and shows up as `sorryAx` in the
-# axiom audit printed by HopeSpec/Axioms.lean; either one fails verification.
-if grep -q "declaration uses 'sorry'\|sorryAx" "$LOG"; then
-  echo "the Lean development contains an unproved statement" >&2
+# HopeSpec/Axioms.lean prints, for each main theorem, either
+# `'thm' depends on axioms: [a, b, c]` (possibly wrapped) or
+# `'thm' does not depend on any axioms`.
+AUDIT=target/axiom-audit
+tr '\n' ' ' < "$LOG" |
+  grep -oE "'[^' ]+' (depends on axioms: \[[^]]*\]|does not depend on any axioms)" > "$AUDIT.txt" || true
+# The theorems the documentation relies on. One that disappears from the audit
+# must fail the run instead of just going unchecked.
+sort > "$AUDIT.expected" <<EOF
+Hope.lookup_spec
+Hope.lookup_sym_prefix
+Hope.encode_lt
+Hope.encode_lt_iff
+Hope.encode_lt_iff_builtin
+Hope.encode_injective
+Hope.encodeBytes_lt
+Hope.encodeBytes_lt_iff
+Hope.encodeBytes_lt_iff_builtin
+Hope.encodeBytes_injective
+Hope.decode_encode
+Hope.decodeBytes_encodeBytes
+EOF
+sed "s/^'\([^']*\)'.*/\1/" "$AUDIT.txt" | sort > "$AUDIT.found"
+if ! diff "$AUDIT.expected" "$AUDIT.found"; then
+  echo "the axiom audit does not cover the expected theorems (< expected, > found)" >&2
   exit 1
 fi
-AUDITED=$(grep -c "depends on axioms" "$LOG" || true)
-if [ "$AUDITED" -eq 0 ]; then
-  echo "the build log contains no axiom audit" >&2
-  exit 1
-fi
-# The audit prints `'thm' depends on axioms: [a, b, c]`, possibly wrapped.
-EXTRA=$(tr '\n' ' ' < "$LOG" | grep -o 'depends on axioms: \[[^]]*\]' |
-  sed 's/.*\[//; s/\]//' | tr ',' '\n' | tr -d ' ' |
+EXTRA=$(sed -n 's/.*\[\(.*\)\]/\1/p' "$AUDIT.txt" | tr ',' '\n' | tr -d ' ' |
   grep -v -x -e propext -e Quot.sound -e Classical.choice -e '' | sort -u || true)
 if [ -n "$EXTRA" ]; then
   echo "theorems depend on unexpected axioms:" $EXTRA >&2
   exit 1
 fi
-echo "axiom-audited theorems: $AUDITED (standard axioms only)"
+echo "axiom-audited theorems: $(wc -l < "$AUDIT.found" | tr -d ' ') (standard axioms only)"
 
 echo "== export from Rust, replay in Lean (limit $LIMIT)"
 rm -rf "$OUT"
 cargo run --release --quiet --example export_lean -- "$OUT" "$KEYS" "$LIMIT"
 (cd lean && lake exe hope_check ../"$OUT"/*.txt)
 
-echo "== hope_check must reject the negative examples"
-for f in lean/testdata/bad_*.txt; do
-  if (cd lean && lake exe hope_check "testdata/$(basename "$f")") > /dev/null 2>&1; then
-    echo "hope_check accepted $f" >&2
+echo "== verdicts of hope_check on lean/testdata"
+CASES=0
+# expect <exit status of hope_check> <file>; lean/Main.lean defines the statuses.
+expect() {
+  rc=0
+  (cd lean && lake exe hope_check "testdata/$2") > target/hope-check.log 2>&1 || rc=$?
+  if [ "$rc" -ne "$1" ]; then
+    cat target/hope-check.log
+    echo "hope_check $2: exit status $rc, expected $1" >&2
     exit 1
   fi
-  echo "rejected $(basename "$f")"
-done
+  echo "$2: exit status $rc, as expected"
+  CASES=$((CASES + 1))
+}
+expect 0 sample_single.txt
+expect 0 sample_gram.txt
+# 10: the dictionary is rejected
+expect 10 bad_codes_unsorted.txt
+expect 10 bad_symbol_too_long.txt
+expect 10 bad_zero_code.txt
+# 11: a valid dictionary with a wrong encoding
+expect 11 bad_encoding.txt
+FILES=$(find lean/testdata -type f | wc -l | tr -d ' ')
+if [ "$CASES" -ne "$FILES" ]; then
+  echo "lean/testdata has $FILES files, but $CASES have an expected verdict here" >&2
+  exit 1
+fi
 echo "== all checks passed"

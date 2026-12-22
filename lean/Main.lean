@@ -9,7 +9,11 @@
     2. recomputes `Hope.encodeBytes` for every key and compares with the bytes
        produced by Rust,
     3. checks `Hope.decodeBytes (Hope.encodeBytes key) = key` on the first 50 keys,
-  prints one summary line, and exits with status 1 if anything failed.
+  and prints one summary line.
+
+  The exit status says why a file failed (see `Verdict`), so that a caller can
+  tell a rejected dictionary from a file that was never checked. With several
+  files it is the status of the first one that failed.
 
   File format (text):
     hope-export v1
@@ -102,13 +106,32 @@ def parseExport (content : String) : Except String Export := do
     | _ => throw s!"bad key line {5 + n + i}: '{line}'"
   return { scheme := scheme, dict := entries.toList, keys := keys }
 
-def checkFile (path : String) : IO Bool := do
+/-- Outcome of checking one file. -/
+inductive Verdict where
+  /-- everything holds -/
+  | ok
+  /-- `check` rejected the dictionary -/
+  | dictRejected
+  /-- an encoding differs from the model's, or a round trip fails -/
+  | encodingWrong
+  /-- the file is missing or malformed: nothing was checked -/
+  | unreadable
+  deriving BEq
+
+/-- Status 1 is left out on purpose: `lake exe` uses it for its own errors. -/
+def Verdict.exitCode : Verdict → UInt32
+  | .ok => 0
+  | .dictRejected => 10
+  | .encodingWrong => 11
+  | .unreadable => 12
+
+def checkFile (path : String) : IO Verdict := do
   let t0 ← IO.monoMsNow
   let content ← IO.FS.readFile path
   match parseExport content with
   | .error e =>
     IO.println s!"FAIL {path}: parse error: {e}"
-    return false
+    return .unreadable
   | .ok ex =>
     let dictOk := check ex.dict
     let mut mismatches := 0
@@ -124,22 +147,25 @@ def checkFile (path : String) : IO Bool := do
       if decodeBytes ex.dict (encodeBytes ex.dict k) != k then
         roundtripFails := roundtripFails + 1
     let t1 ← IO.monoMsNow
-    let ok := dictOk && mismatches == 0 && roundtripFails == 0
-    let status := if ok then "OK  " else "FAIL"
+    let verdict : Verdict :=
+      if !dictOk then .dictRejected
+      else if mismatches != 0 || roundtripFails != 0 then .encodingWrong
+      else .ok
+    let status := if verdict == .ok then "OK  " else "FAIL"
     let bad := match firstBad with
       | some i => s!" first_mismatch_key_index={i}"
       | none => ""
     IO.println s!"{status} {path}: scheme={ex.scheme} entries={ex.dict.length} check={if dictOk then "pass" else "REJECTED"} keys={ex.keys.size} encode_mismatches={mismatches} decode_roundtrip_failures={roundtripFails}/{min 50 ex.keys.size}{bad} ({t1 - t0} ms)"
-    return ok
+    return verdict
 
 def main (args : List String) : IO UInt32 := do
   if args.isEmpty then
     IO.eprintln "usage: hope_check FILE..."
     return 2
-  let mut allOk := true
+  let mut result := Verdict.ok
   for path in args do
-    let ok ← try checkFile path catch e => do
+    let verdict ← try checkFile path catch e => do
       IO.println s!"FAIL {path}: {e}"
-      pure false
-    if !ok then allOk := false
-  return if allOk then 0 else 1
+      pure .unreadable
+    if result == .ok then result := verdict
+  return result.exitCode
