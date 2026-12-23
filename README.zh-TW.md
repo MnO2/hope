@@ -34,7 +34,7 @@ a < b   若且唯若   encode(a) < encode(b)        （兩邊都是 memcmp 式�
 
 ```toml
 [dependencies]
-hope-encoder = "0.1"
+hope-encoder = "0.2"
 ```
 
 ```rust
@@ -54,7 +54,7 @@ let mut buf = Vec::new();
 let bits = hope.encode_into(b"com.example/zzz", &mut buf);
 assert_eq!(buf.len(), bits.div_ceil(8));
 
-// 4. 解碼，以及字典的儲存與載入（載入時會重新驗證）。
+// 4. 解碼，以及字典的儲存與載入（載入時會檢查）。
 assert_eq!(hope.decode(&a).unwrap(), b"com.example/about");
 let restored = Hope::from_bytes(&hope.to_bytes()).unwrap();
 assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
@@ -66,7 +66,8 @@ assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
 cargo run --release --example btree_index
 ```
 
-API 文件在 [docs.rs](https://docs.rs/hope-encoder)。
+API 文件在 [docs.rs](https://docs.rs/hope-encoder)。各版本的差異（包括字典檔的格式）記錄在
+[CHANGELOG.md](CHANGELOG.md)（英文）。
 
 ## 六種方案
 
@@ -136,6 +137,7 @@ HOPE 的正確性只靠字典的兩個性質。**完整**：任何輸入都落�
   數 KB 長的 key，以及被竄改的序列化字典。
 - Garsia–Wachs 的輸出與 O(n³) 動態規劃算出的最佳 alphabetic tree 成本比對（4,000 組隨機權重）。
 - Miri 執行 `unsafe` 路徑，沒有發現 undefined behaviour（`cargo +nightly miri test --test miri_smoke`）。
+  會讓 32-bit `usize` 溢位的長度，也在 32-bit 目標上用同樣的方式測試。
 
 ```bash
 scripts/verify.sh
@@ -231,6 +233,8 @@ key 裡不含 `0x00` 時（例如論文使用的文字 key）不會發生這個�
 - **n-gram 方案比論文多一步。** 樣本裡的 n-gram 全部放進字典後若還有預算，會用較短的 gram（n−1 到 2 bytes）把補洞區間切細。
 - 沒有實作論文針對排序後 key 的 pair／batch 編碼。
 - 表示法上限：邊界最長 255 bytes、碼最長 32 bits、字典最多 2²⁴ 個區間。
+  在 32-bit 目標上，編碼 512 MiB 以上的 key 會 panic。
+- **0.2.0 存的字典，0.1.0 讀不了。** 0.1.0 存的字典仍可載入，但沒有 checksum，損壞時可能不會被發現。
 - n-gram 方案的編碼器記憶體比原版大（trie 節點固定 64 bytes，換取每層只碰一條 cache line）。
 - 速度只在 Apple Silicon 上量過。CI 會在 x86-64 Linux 與 AArch64 macOS 上跑測試。
 
@@ -269,6 +273,10 @@ scripts/verify.sh
 
 ```bash
 cargo +nightly miri test --test miri_smoke
+```
+
+```bash
+cargo +nightly miri test --target i686-unknown-linux-gnu --test miri_smoke huge
 ```
 
 最低支援的 Rust 版本是 1.74。

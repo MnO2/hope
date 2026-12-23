@@ -41,7 +41,7 @@ The crate is published as [`hope-encoder`](https://crates.io/crates/hope-encoder
 
 ```toml
 [dependencies]
-hope-encoder = "0.1"
+hope-encoder = "0.2"
 ```
 
 ```rust
@@ -62,7 +62,7 @@ let mut buf = Vec::new();
 let bits = hope.encode_into(b"com.example/zzz", &mut buf);
 assert_eq!(buf.len(), bits.div_ceil(8));
 
-// 4. Decode, and save or load the dictionary (it is validated on load).
+// 4. Decode, and save or load the dictionary (it is checked on load).
 assert_eq!(hope.decode(&a).unwrap(), b"com.example/about");
 let restored = Hope::from_bytes(&hope.to_bytes()).unwrap();
 assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
@@ -75,7 +75,9 @@ assert_eq!(restored.encode(b"x"), hope.encode(b"x"));
 cargo run --release --example btree_index
 ```
 
-API documentation is on [docs.rs](https://docs.rs/hope-encoder).
+API documentation is on [docs.rs](https://docs.rs/hope-encoder). Changes between
+releases, including the format of saved dictionaries, are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## The six schemes
 
@@ -164,7 +166,8 @@ are tied to the model by tests:
 - The Garsia–Wachs code construction is compared with an O(n³) dynamic program
   for the optimal alphabetic tree on 4,000 random weight vectors.
 - Miri runs the `unsafe` code without finding undefined behaviour
-  (`cargo +nightly miri test --test miri_smoke`).
+  (`cargo +nightly miri test --test miri_smoke`). Lengths that overflow a
+  32-bit `usize` are tested the same way on a 32-bit target.
 
 ```bash
 scripts/verify.sh
@@ -304,7 +307,10 @@ How to read the numbers:
   down to 2 bytes) split the gap intervals.
 - The paper's pair and batch encoding of sorted keys is not implemented.
 - Representation limits: a boundary is at most 255 bytes, a code at most 32
-  bits, a dictionary at most 2²⁴ intervals.
+  bits, a dictionary at most 2²⁴ intervals. On 32-bit targets, encoding a key
+  of 512 MiB or more panics.
+- **Dictionaries saved by 0.2.0 cannot be read by 0.1.0.** Those saved by 0.1.0
+  still load, but they have no checksum, so damage to them can go unnoticed.
 - The n-gram encoders use more memory than the original's (64-byte trie nodes
   trade space for touching one cache line per level).
 - Speed has only been measured on Apple Silicon. CI runs the tests on x86-64
@@ -346,6 +352,10 @@ scripts/verify.sh
 
 ```bash
 cargo +nightly miri test --test miri_smoke
+```
+
+```bash
+cargo +nightly miri test --target i686-unknown-linux-gnu --test miri_smoke huge
 ```
 
 The minimum supported Rust version is 1.74.
