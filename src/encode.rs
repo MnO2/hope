@@ -75,14 +75,15 @@ pub(crate) enum Fast {
 
 impl Fast {
     /// Encodes `key` into the buffer at `base`, returning the number of bits
-    /// written. The bytes holding those bits are fully initialised; padding
-    /// bits in the last byte are zero.
+    /// written (as `u64`: on 32-bit targets it may not fit in a `usize`). The
+    /// bytes holding those bits are fully initialised; padding bits in the
+    /// last byte are zero.
     ///
     /// # Safety
     /// `base` must be valid for writes of `key.len() * 4 + WRITE_SLACK` bytes
     /// (each key byte yields at most one 32-bit code).
     #[inline]
-    pub(crate) unsafe fn encode(&self, key: &[u8], base: *mut u8) -> usize {
+    pub(crate) unsafe fn encode(&self, key: &[u8], base: *mut u8) -> u64 {
         let mut w = BitWriter {
             p: base,
             acc: 0,
@@ -126,7 +127,7 @@ impl Fast {
         }
         // The last `put` already stored the pending partial byte (and zeros
         // after it) at `p`.
-        (w.p as usize - base as usize) * 8 + w.nbits as usize
+        (w.p as usize - base as usize) as u64 * 8 + w.nbits as u64
     }
 
     pub(crate) fn memory_usage(&self) -> usize {

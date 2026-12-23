@@ -5,6 +5,13 @@
 //! cargo +nightly miri test --test miri_smoke
 //! ```
 //!
+//! The lengths that overflow on 32-bit targets have a test of their own, which
+//! exists only there:
+//!
+//! ```text
+//! cargo +nightly miri test --target i686-unknown-linux-gnu --test miri_smoke huge
+//! ```
+//!
 //! Double-Char is left out under Miri only because building its 65 792-entry
 //! table is slow in the interpreter; it shares the writer with Single-Char.
 
@@ -53,5 +60,39 @@ fn encode_decode_smoke() {
         // Arbitrary input must be handled without touching memory out of bounds.
         let _ = hope.decode(&[0xFF; 3]);
         let _ = hope.decode(&[0x00, 0x01]);
+    }
+}
+
+#[cfg(target_pointer_width = "32")]
+mod huge_on_32_bit {
+    use super::*;
+
+    fn single_char() -> Hope {
+        let none: [&[u8]; 0] = [];
+        Hope::builder(Scheme::SingleChar).build(&none).unwrap()
+    }
+
+    /// Four times this length is 2^32, which must not wrap to a reservation
+    /// of a few bytes.
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn huge_key() {
+        let key = vec![0u8; 1 << 30];
+        single_char().encode_into(&key, &mut Vec::new());
+    }
+
+    /// 2^32 bits of input: the position of the error is only right if the
+    /// length in bits did not wrap.
+    #[test]
+    fn huge_encoding() {
+        let hope = single_char();
+        let mut start = Vec::new();
+        let bits = hope.encode_into(b"key", &mut start);
+        // Allocated zeroed: Miri would take very long to fill it byte by byte.
+        let mut encoded = vec![0u8; 1 << 29];
+        encoded[..start.len()].copy_from_slice(&start);
+        let mut out = Vec::new();
+        let error = hope.decode_into(&encoded, &mut out).unwrap_err();
+        assert_eq!((error.bit_offset, &out[..]), (bits, &b"key"[..]));
     }
 }

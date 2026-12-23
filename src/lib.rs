@@ -49,7 +49,7 @@
 //!     assert_eq!(buf.len(), bits.div_ceil(8));
 //! }
 //!
-//! // The dictionary can be stored and loaded again; it is validated on load.
+//! // The dictionary can be stored and loaded again; it is checked on load.
 //! let restored = Hope::from_bytes(&hope.to_bytes()).unwrap();
 //! assert_eq!(restored.encode(b"com.example/a"), hope.encode(b"com.example/a"));
 //! ```
@@ -260,8 +260,9 @@ impl HopeBuilder {
         self
     }
 
-    /// How many bytes of sample text the ALM schemes analyse for substring
-    /// statistics (default 4 MiB). More text gives better symbols and a slower
+    /// At most how many bytes of sample text the ALM schemes analyse for
+    /// substring statistics (default 4 MiB). If there is more, an evenly
+    /// spaced part of it is used. More text gives better symbols and a slower
     /// build.
     pub fn alm_stat_bytes(mut self, bytes: usize) -> HopeBuilder {
         self.max_stat_bytes = bytes;
@@ -346,13 +347,17 @@ impl Hope {
         Ok(Hope::assemble(dict, None))
     }
 
-    /// Loads an encoder saved with [`Hope::to_bytes`]. The dictionary is
-    /// validated, so corrupt or hostile input is rejected rather than trusted.
+    /// Loads an encoder saved with [`Hope::to_bytes`], by this release or by
+    /// 0.1.0. A checksum detects accidental damage (except in files written by
+    /// 0.1.0, which have none) and the dictionary is validated, so hostile
+    /// input can at worst describe a different valid dictionary. See
+    /// [`Dictionary::from_bytes`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Hope, DictError> {
         Ok(Hope::assemble(Dictionary::from_bytes(bytes)?, None))
     }
 
     /// Serializes the dictionary; the lookup structures are rebuilt on load.
+    /// The format is described at [`Dictionary::to_bytes`].
     pub fn to_bytes(&self) -> Vec<u8> {
         self.dict.to_bytes()
     }
@@ -395,16 +400,24 @@ impl Hope {
         &self.dict
     }
 
-    /// Worst-case encoded size, in bytes, of a key of `key_len` bytes.
+    /// Worst-case encoded size, in bytes, of a key of `key_len` bytes
+    /// (`usize::MAX` if it does not fit in a `usize`).
     #[inline]
     pub fn max_encoded_len(&self, key_len: usize) -> usize {
-        (key_len * self.max_code_len).div_ceil(8)
+        let bits = key_len as u128 * self.max_code_len as u128;
+        usize::try_from(bits.div_ceil(8)).unwrap_or(usize::MAX)
     }
 
     /// Encodes `key`, returning the zero-padded code bytes.
     ///
     /// Encoded keys compare (as byte strings) exactly like the original keys.
     /// The empty key encodes to the empty string.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a buffer of four times the key length would exceed
+    /// `isize::MAX` bytes, the largest allocation Rust allows. Only 32-bit
+    /// targets can hold such a key (512 MiB or more).
     pub fn encode(&self, key: &[u8]) -> Vec<u8> {
         if key.len() <= STACK_KEY_LEN {
             let mut buf = [MaybeUninit::<u8>::uninit(); STACK_KEY_LEN * 4 + WRITE_SLACK];
@@ -413,11 +426,11 @@ impl Hope {
             unsafe {
                 let base = buf.as_mut_ptr() as *mut u8;
                 let bits = self.fast.encode(key, base);
-                core::slice::from_raw_parts(base, bits.div_ceil(8)).to_vec()
+                core::slice::from_raw_parts(base, bits.div_ceil(8) as usize).to_vec()
             }
         } else {
             let mut out = Vec::new();
-            self.encode_into(key, &mut out);
+            self.append_encoded(key, &mut out);
             out.shrink_to_fit();
             out
         }
@@ -427,16 +440,32 @@ impl Hope {
     /// length of the encoding in **bits** (the final byte is zero-padded).
     ///
     /// Reusing `out` across calls avoids all allocation.
+    ///
+    /// # Panics
+    ///
+    /// As for [`Hope::encode`]; also, on 32-bit targets, if the encoding is
+    /// 512 MiB or longer, because its length in bits does not fit in a `usize`.
     #[inline]
     pub fn encode_into(&self, key: &[u8], out: &mut Vec<u8>) -> usize {
+        let bits = self.append_encoded(key, out);
+        usize::try_from(bits).expect("length in bits does not fit in usize")
+    }
+
+    /// Appends the encoding of `key` to `out` and returns its length in bits.
+    #[inline]
+    fn append_encoded(&self, key: &[u8], out: &mut Vec<u8>) -> u64 {
         let start = out.len();
-        out.reserve(key.len() * 4 + WRITE_SLACK);
-        // SAFETY: `reserve` made `key.len() * 4 + WRITE_SLACK` bytes writable
-        // past `start`; `Fast::encode` initialises `ceil(bits / 8)` of them.
+        // Saturating: were the product to wrap, too little would be reserved
+        // and the encoder would write out of bounds. `reserve` panics on
+        // anything above `isize::MAX`.
+        out.reserve(key.len().saturating_mul(4).saturating_add(WRITE_SLACK));
+        // SAFETY: `reserve` returned, so the sum above did not saturate and
+        // `key.len() * 4 + WRITE_SLACK` bytes are writable past `start`;
+        // `Fast::encode` initialises `ceil(bits / 8)` of them.
         unsafe {
             let base = out.as_mut_ptr().add(start);
             let bits = self.fast.encode(key, base);
-            out.set_len(start + bits.div_ceil(8));
+            out.set_len(start + bits.div_ceil(8) as usize);
             bits
         }
     }

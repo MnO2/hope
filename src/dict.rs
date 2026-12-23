@@ -8,6 +8,7 @@ use core::fmt;
 
 use crate::code::{Code, MAX_CODE_LEN};
 use crate::layout::{le_prefix_succ, prefix_succ_is_none, Layout, MAX_BOUNDARY_LEN};
+use crate::MAX_DICT_SIZE;
 
 /// Why a dictionary was rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +49,8 @@ pub enum DictError {
         /// Index of the first interval of the offending pair.
         index: usize,
     },
-    /// The serialized form is truncated or inconsistent.
+    /// The serialized form is truncated, damaged or inconsistent, or the
+    /// dictionary is larger than this crate supports.
     Malformed(&'static str),
 }
 
@@ -120,8 +122,36 @@ pub struct Dictionary {
 }
 
 const MAGIC: &[u8; 4] = b"HOPE";
-const FORMAT_VERSION: u8 = 1;
+/// Version written by [`Dictionary::to_bytes`].
+const FORMAT_VERSION: u8 = 2;
+/// Version written by release 0.1.0: the same layout without the checksum.
+const FORMAT_VERSION_NO_CHECKSUM: u8 = 1;
 const HEADER_LEN: usize = 16;
+const CHECKSUM_LEN: usize = 4;
+
+const TOO_MANY_INTERVALS: DictError = DictError::Malformed("more than 2^24 intervals");
+
+/// CRC-32 (the IEEE polynomial of zlib and Ethernet, reflected).
+fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                c = (c >> 1) ^ (0xEDB8_8320 * (c & 1));
+                bit += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+    !bytes.iter().fold(!0u32, |c, &b| {
+        (c >> 8) ^ TABLE[((c ^ b as u32) & 0xFF) as usize]
+    })
+}
 
 impl Dictionary {
     /// Builds a dictionary from `(boundary, symbol_len, code)` triples listed
@@ -134,6 +164,9 @@ impl Dictionary {
         let mut layout = Layout::with_capacity(0, 0);
         let mut codes = Vec::new();
         for (index, (b, sym_len, code)) in intervals.into_iter().enumerate() {
+            if index >= MAX_DICT_SIZE {
+                return Err(TOO_MANY_INTERVALS);
+            }
             let b = b.as_ref();
             if b.is_empty() || b.len() > MAX_BOUNDARY_LEN {
                 return Err(DictError::BoundaryLength { index });
@@ -221,11 +254,15 @@ impl Dictionary {
     ///    symbol as a prefix (and the final interval's symbol is all `FF`).
     ///
     /// On top of the Lean conditions it enforces the representation limits of
-    /// this crate (boundaries of at most 255 bytes, codes of at most 32 bits).
+    /// this crate (boundaries of at most 255 bytes, codes of at most 32 bits,
+    /// at most [`MAX_DICT_SIZE`] intervals).
     pub fn validate(&self) -> Result<(), DictError> {
         let n = self.len();
         if n == 0 {
             return Err(DictError::Empty);
+        }
+        if n > MAX_DICT_SIZE {
+            return Err(TOO_MANY_INTERVALS);
         }
         if self.layout.offs.len() != n + 1 || self.layout.sym_len.len() != n {
             return Err(DictError::Malformed("inconsistent table lengths"));
@@ -318,16 +355,21 @@ impl Dictionary {
     /// are little-endian):
     ///
     /// ```text
-    /// "HOPE"  version: u8 = 1  reserved: [u8; 3]  n: u32  m: u32
+    /// "HOPE"  version: u8 = 2  reserved: [u8; 3] = 0  n: u32  m: u32
     /// n × u8    boundary lengths
     /// n × u8    symbol lengths
     /// n × u8    code lengths in bits
     /// n × u32   code bits, right-aligned
     /// m bytes   the boundaries, concatenated in key order
+    /// u32       CRC-32 (IEEE) of everything before it
     /// ```
+    ///
+    /// Release 0.1.0 wrote version 1, which is the same without the checksum.
+    /// It cannot read version 2.
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.len();
-        let mut out = Vec::with_capacity(HEADER_LEN + n * 7 + self.layout.blob.len());
+        let mut out =
+            Vec::with_capacity(HEADER_LEN + n * 7 + self.layout.blob.len() + CHECKSUM_LEN);
         out.extend_from_slice(MAGIC);
         out.push(FORMAT_VERSION);
         out.extend_from_slice(&[0, 0, 0]);
@@ -342,24 +384,45 @@ impl Dictionary {
             out.extend_from_slice(&c.bits().to_le_bytes());
         }
         out.extend_from_slice(&self.layout.blob);
+        let checksum = crc32(&out);
+        out.extend_from_slice(&checksum.to_le_bytes());
         out
     }
 
     /// Parses and **validates** a dictionary written by
-    /// [`Dictionary::to_bytes`]. Untrusted input is safe: anything that does
-    /// not describe a valid dictionary is rejected.
+    /// [`Dictionary::to_bytes`], by this release or by 0.1.0.
+    ///
+    /// Two different things are checked. The checksum detects accidental
+    /// damage, which could otherwise turn the dictionary into another valid
+    /// one that decodes existing data to the wrong keys; files written by
+    /// 0.1.0 have no checksum and do not get this protection. Validation makes
+    /// untrusted input safe: whatever the bytes are, the result is an error or
+    /// a dictionary that satisfies [`Dictionary::validate`]. Neither proves
+    /// where the bytes came from.
     pub fn from_bytes(bytes: &[u8]) -> Result<Dictionary, DictError> {
         if bytes.len() < HEADER_LEN || &bytes[..4] != MAGIC {
             return Err(DictError::Malformed("missing header"));
         }
-        if bytes[4] != FORMAT_VERSION {
-            return Err(DictError::Malformed("unsupported format version"));
+        let checksum_len = match bytes[4] {
+            FORMAT_VERSION => CHECKSUM_LEN,
+            FORMAT_VERSION_NO_CHECKSUM => 0,
+            _ => return Err(DictError::Malformed("unsupported format version")),
+        };
+        if bytes[5..8] != [0, 0, 0] {
+            return Err(DictError::Malformed("reserved bytes are not zero"));
         }
         let n = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
         let blob_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-        let expected = (n as u64) * 7 + blob_len as u64 + HEADER_LEN as u64;
+        if n > MAX_DICT_SIZE {
+            return Err(TOO_MANY_INTERVALS);
+        }
+        let expected = (n as u64) * 7 + blob_len as u64 + (HEADER_LEN + checksum_len) as u64;
         if bytes.len() as u64 != expected {
             return Err(DictError::Malformed("length does not match header"));
+        }
+        let (bytes, checksum) = bytes.split_at(bytes.len() - checksum_len);
+        if !checksum.is_empty() && checksum != crc32(bytes).to_le_bytes() {
+            return Err(DictError::Malformed("checksum mismatch"));
         }
         if n == 0 {
             return Err(DictError::Empty);
@@ -401,5 +464,56 @@ impl Dictionary {
         };
         dict.validate()?;
         Ok(dict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crc32_check_value() {
+        // The standard check value of CRC-32/ISO-HDLC.
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn dictionary_size_limit() {
+        // The header alone is enough to refuse an oversized dictionary.
+        for version in [1u8, 2] {
+            let header = |n: usize| {
+                let mut h = b"HOPE".to_vec();
+                h.extend([version, 0, 0, 0]);
+                h.extend((n as u32).to_le_bytes());
+                h.extend(0u32.to_le_bytes());
+                h
+            };
+            assert_eq!(
+                Dictionary::from_bytes(&header(MAX_DICT_SIZE + 1)),
+                Err(TOO_MANY_INTERVALS)
+            );
+            assert_eq!(
+                Dictionary::from_bytes(&header(MAX_DICT_SIZE)),
+                Err(DictError::Malformed("length does not match header"))
+            );
+        }
+        // An endless iterator is cut off instead of being collected.
+        let code = Code::new(1, 1).unwrap();
+        assert_eq!(
+            Dictionary::from_intervals(std::iter::repeat(([0u8], 1, code))),
+            Err(TOO_MANY_INTERVALS)
+        );
+        // `validate` itself knows the limit, whatever made the dictionary.
+        let n = MAX_DICT_SIZE + 1;
+        let dict = Dictionary {
+            layout: Layout {
+                blob: vec![0; n],
+                offs: (0..=n as u32).collect(),
+                sym_len: vec![1; n],
+            },
+            codes: vec![code; n],
+        };
+        assert_eq!(dict.validate(), Err(TOO_MANY_INTERVALS));
     }
 }

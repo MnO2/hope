@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use hope_encoder::{Code, DictError, Dictionary, Hope, Scheme, MAX_CODE_LEN};
+use hope_encoder::{
+    BuildError, Code, DictError, Dictionary, Hope, Scheme, MAX_CODE_LEN, MAX_DICT_SIZE,
+};
 
 struct Rng(u64);
 
@@ -242,6 +244,15 @@ fn long_keys() {
     }
 }
 
+/// Turns a serialized dictionary into format version 1, which release 0.1.0
+/// wrote: the same bytes without the checksum at the end.
+fn to_version_1(bytes: &[u8]) -> Vec<u8> {
+    let mut v1 = bytes[..bytes.len() - 4].to_vec();
+    assert_eq!(v1[4], 2);
+    v1[4] = 1;
+    v1
+}
+
 #[test]
 fn serialization_round_trip_and_rejection() {
     let mut rng = Rng(9);
@@ -254,14 +265,27 @@ fn serialization_round_trip_and_rejection() {
         for key in wordy_keys(&mut rng, 500) {
             assert_eq!(loaded.encode(&key), hope.encode(&key));
         }
-        // Truncations are rejected.
-        for cut in [0, 3, 15, bytes.len() / 2, bytes.len() - 1] {
+        // Truncations and extra bytes are rejected.
+        for cut in [0, 3, 15, bytes.len() / 2, bytes.len() - 4, bytes.len() - 1] {
             assert!(Hope::from_bytes(&bytes[..cut]).is_err());
         }
-        // Random single-byte corruptions either fail validation or still give
-        // a valid dictionary; they must never be accepted as an invalid one.
+        assert!(Hope::from_bytes(&[&bytes[..], &[0]].concat()).is_err());
+        // Damage is detected, wherever it is.
         for _ in 0..300 {
             let mut bad = bytes.clone();
+            let i = rng.below(bad.len());
+            bad[i] ^= 1 << rng.below(8);
+            assert!(Hope::from_bytes(&bad).is_err(), "{scheme}: byte {i}");
+        }
+        // Without a checksum, damage either fails validation or gives another
+        // valid dictionary; it must never be accepted as an invalid one.
+        let v1 = to_version_1(&bytes);
+        assert_eq!(
+            Hope::from_bytes(&v1).unwrap().dictionary(),
+            hope.dictionary()
+        );
+        for _ in 0..300 {
+            let mut bad = v1.clone();
             let i = rng.below(bad.len());
             bad[i] ^= 1 << rng.below(8);
             if let Ok(h) = Hope::from_bytes(&bad) {
@@ -271,6 +295,110 @@ fn serialization_round_trip_and_rejection() {
             }
         }
     }
+}
+
+#[test]
+fn serialized_format() {
+    // Both format versions written out by hand, independently of `to_bytes`:
+    // 256 one-byte intervals with the 9-bit codes i + 1.
+    let file = |version: u8| {
+        let mut f = b"HOPE".to_vec();
+        f.extend([version, 0, 0, 0]);
+        f.extend(256u32.to_le_bytes()); // intervals
+        f.extend(256u32.to_le_bytes()); // bytes of boundaries
+        f.extend([1u8; 256]); // boundary lengths
+        f.extend([1u8; 256]); // symbol lengths
+        f.extend([9u8; 256]); // code lengths
+        f.extend((1..=256u32).flat_map(|c| c.to_le_bytes()));
+        f.extend(0..=255u8);
+        f
+    };
+    let dict = Dictionary::from_intervals(
+        (0..256u32).map(|i| ([i as u8], 1, Code::new(i + 1, 9).unwrap())),
+    )
+    .unwrap();
+
+    let v1 = file(1);
+    assert_eq!(Dictionary::from_bytes(&v1).unwrap(), dict);
+
+    let mut v2 = file(2);
+    v2.extend(0x43EA_5674u32.to_le_bytes()); // as computed by zlib
+    assert_eq!(dict.to_bytes(), v2);
+    assert_eq!(Dictionary::from_bytes(&v2).unwrap(), dict);
+
+    // Every single-bit error in a version 2 file is detected.
+    for bit in 0..v2.len() * 8 {
+        let mut bad = v2.clone();
+        bad[bit / 8] ^= 1 << (bit % 8);
+        assert!(Dictionary::from_bytes(&bad).is_err(), "bit {bit}");
+    }
+    // The reserved bytes are checked in both versions, so that a later format
+    // can give them a meaning.
+    for good in [&v1, &v2] {
+        for i in 5..8 {
+            let mut bad = good.clone();
+            bad[i] = 1;
+            assert_eq!(
+                Dictionary::from_bytes(&bad),
+                Err(DictError::Malformed("reserved bytes are not zero"))
+            );
+        }
+    }
+    for version in [0, 3] {
+        assert_eq!(
+            Dictionary::from_bytes(&file(version)),
+            Err(DictError::Malformed("unsupported format version"))
+        );
+    }
+}
+
+#[test]
+fn builder_settings() {
+    let mut rng = Rng(11);
+    let samples = wordy_keys(&mut rng, 2000);
+    for scheme in Scheme::ALL {
+        for limit in [0, 255, MAX_DICT_SIZE + 1] {
+            let built = Hope::builder(scheme).dict_size_limit(limit).build(&samples);
+            assert_eq!(built.unwrap_err(), BuildError::SizeLimit { limit });
+        }
+        let largest = Hope::builder(scheme).dict_size_limit(MAX_DICT_SIZE);
+        assert!(largest.build(&samples).is_ok());
+    }
+    // Any setting of the ALM knobs gives a working dictionary, and symbols
+    // are no longer than asked for (at least 2, at most 255 bytes).
+    let mut keys = wordy_keys(&mut rng, 300);
+    let long_samples = vec![b"0123456789abcdef".repeat(40); 3];
+    for scheme in [Scheme::Alm, Scheme::AlmImproved] {
+        for samples in [&samples, &long_samples] {
+            for (max_len, longest_allowed) in [(0, 2), (2, 2), (5, 5), (255, 255), (9999, 255)] {
+                for stat_bytes in [0, 1, 1000, usize::MAX] {
+                    let hope = Hope::builder(scheme)
+                        .max_symbol_len(max_len)
+                        .alm_stat_bytes(stat_bytes)
+                        .build(samples)
+                        .unwrap();
+                    let longest = hope.dictionary().iter().map(|iv| iv.symbol.len()).max();
+                    assert!(longest.unwrap() <= longest_allowed);
+                    check_keys(
+                        &hope,
+                        &mut keys,
+                        &format!("{scheme} {max_len} {stat_bytes}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn max_encoded_len_does_not_wrap() {
+    let samples = [b"abc"];
+    let hope = Hope::builder(Scheme::SingleChar).build(&samples).unwrap();
+    let bits = hope.dictionary().max_code_len() as usize;
+    assert_eq!(hope.max_encoded_len(0), 0);
+    assert_eq!(hope.max_encoded_len(1), bits.div_ceil(8));
+    assert_eq!(hope.max_encoded_len(800), bits * 100);
+    assert_eq!(hope.max_encoded_len(usize::MAX), usize::MAX);
 }
 
 #[test]

@@ -13,6 +13,11 @@ categories = ["compression", "data-structures", "database-implementations"]
 # Benchmark tooling and results stay in the repository.
 exclude = ["/.github", "/benchmarks", "/scripts", "/data", "/lean/.lake", "/target", ".gitignore"]
 
+# Its unit tests (command line, size limits) run with `cargo test`.
+[[example]]
+name = "bench"
+test = true
+
 [dependencies]
 
 [profile.release]

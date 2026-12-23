@@ -50,6 +50,8 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
       - run: cargo +nightly miri test --test miri_smoke
+      # Lengths that overflow a 32-bit usize.
+      - run: cargo +nightly miri test --target i686-unknown-linux-gnu --test miri_smoke huge
 
   lean:
     name: Lean proofs and Rust-to-Lean replay

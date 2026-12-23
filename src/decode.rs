@@ -13,8 +13,17 @@ use crate::dict::Dictionary;
 /// The input is not a valid encoding for this dictionary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeError {
-    /// Bit offset at which decoding failed.
+    /// Bit offset at which decoding failed (`usize::MAX` if it does not fit in
+    /// a `usize`, which takes a 32-bit target and 512 MiB of input).
     pub bit_offset: usize,
+}
+
+impl DecodeError {
+    fn at(bit: u64) -> DecodeError {
+        DecodeError {
+            bit_offset: usize::try_from(bit).unwrap_or(usize::MAX),
+        }
+    }
 }
 
 impl fmt::Display for DecodeError {
@@ -121,20 +130,21 @@ impl DecodeTable {
     ///
     /// `buf` must hold at least 8 bytes from the byte of every position below
     /// `stop`; `total` is the number of meaningful bits in `buf`; `base` is
-    /// added to positions reported in errors.
+    /// added to positions reported in errors. Positions count bits, so they
+    /// are `u64`: on 32-bit targets a `usize` could overflow.
     #[inline(always)]
     fn run(
         &self,
         buf: &[u8],
-        base: usize,
-        mut pos: usize,
-        stop: usize,
-        total: usize,
+        base: u64,
+        mut pos: u64,
+        stop: u64,
+        total: u64,
         out: &mut Vec<u8>,
-    ) -> Result<usize, DecodeError> {
+    ) -> Result<u64, DecodeError> {
         let fast_shift = 32 - self.fast_bits;
         while pos < stop {
-            let byte = pos >> 3;
+            let byte = (pos >> 3) as usize;
             let v = u64::from_be_bytes(buf[byte..byte + 8].try_into().unwrap());
             let win = ((v << (pos & 7)) >> 32) as u32;
             let mut e = self.fast[(win >> fast_shift) as usize];
@@ -142,9 +152,7 @@ impl DecodeTable {
                 if win < self.la[0] {
                     // Only zero padding (fewer than 8 bits) may remain.
                     if win != 0 || total - pos >= 8 {
-                        return Err(DecodeError {
-                            bit_offset: base + pos,
-                        });
+                        return Err(DecodeError::at(base + pos));
                     }
                     return Ok(total);
                 }
@@ -158,16 +166,12 @@ impl DecodeTable {
                 e = self.info[i];
                 // The window may lie in a hole of the code space.
                 if (win ^ self.la[i]) >> (32 - (e & 0xff)) != 0 {
-                    return Err(DecodeError {
-                        bit_offset: base + pos,
-                    });
+                    return Err(DecodeError::at(base + pos));
                 }
             }
-            let code_len = (e & 0xff) as usize;
+            let code_len = e & 0xff;
             if pos + code_len > total {
-                return Err(DecodeError {
-                    bit_offset: base + pos,
-                });
+                return Err(DecodeError::at(base + pos));
             }
             let sym_len = ((e >> 8) & 0xff) as usize;
             let off = (e >> 32) as usize;
@@ -193,20 +197,20 @@ impl DecodeTable {
     }
 
     pub(crate) fn decode(&self, enc: &[u8], out: &mut Vec<u8>) -> Result<(), DecodeError> {
-        let total = enc.len() * 8;
-        let mut pos = 0usize;
+        let total = enc.len() as u64 * 8;
+        let mut pos = 0u64;
         if enc.len() >= 8 {
             // Positions whose 8-byte window lies entirely inside `enc`.
-            let stop = (enc.len() - 8) * 8 + 1;
+            let stop = (enc.len() as u64 - 8) * 8 + 1;
             pos = self.run(enc, 0, 0, stop, total, out)?;
         }
         if pos < total {
             // The last few bytes: decode from a zero-padded copy.
             let b0 = pos >> 3;
-            let rest = &enc[b0..];
+            let rest = &enc[b0 as usize..];
             let mut tail = [0u8; 16];
             tail[..rest.len()].copy_from_slice(rest);
-            let tail_bits = rest.len() * 8;
+            let tail_bits = rest.len() as u64 * 8;
             self.run(&tail, b0 * 8, pos - b0 * 8, tail_bits, tail_bits, out)?;
         }
         Ok(())

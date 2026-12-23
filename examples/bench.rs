@@ -45,33 +45,82 @@ fn best_of<F: FnMut()>(min_passes: usize, min_secs: f64, mut f: F) -> f64 {
     best
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() < 2 {
-        eprintln!(
-            "usage: bench <keys-file> [--sample PCT] [--limit N] [--scheme NAME] [--reps N] [--min-secs S]"
-        );
-        std::process::exit(2);
-    }
-    let mut sample_pct = 1.0f64;
-    let mut limit: Option<usize> = None;
-    let mut only: Option<String> = None;
-    let mut reps = 7usize;
-    let mut min_secs = 2.0f64;
-    let mut i = 2;
-    while i + 1 < args.len() {
-        match args[i].as_str() {
-            "--sample" => sample_pct = args[i + 1].parse().expect("--sample"),
-            "--limit" => limit = Some(args[i + 1].parse().expect("--limit")),
-            "--scheme" => only = Some(args[i + 1].to_lowercase()),
-            "--reps" => reps = args[i + 1].parse().expect("--reps"),
-            "--min-secs" => min_secs = args[i + 1].parse().expect("--min-secs"),
-            other => panic!("unknown option {other}"),
-        }
-        i += 2;
-    }
+const USAGE: &str =
+    "usage: bench <keys-file> [--sample PCT] [--limit N] [--scheme NAME] [--reps N] [--min-secs S]";
 
-    let data = fs::read(&args[1]).expect("read keys file");
+#[derive(Debug, PartialEq)]
+struct Options {
+    keys_file: String,
+    sample_pct: f64,
+    limit: Option<usize>,
+    /// Lower-case part of a scheme name.
+    only: Option<String>,
+    reps: usize,
+    min_secs: f64,
+}
+
+/// Parses the command line without the program name.
+fn parse_args(args: &[String]) -> Result<Options, String> {
+    let (keys_file, mut rest) = args.split_first().ok_or("no keys file given")?;
+    let mut opts = Options {
+        keys_file: keys_file.clone(),
+        sample_pct: 1.0,
+        limit: None,
+        only: None,
+        reps: 7,
+        min_secs: 2.0,
+    };
+    fn parse<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, String> {
+        value
+            .parse()
+            .map_err(|_| format!("bad value '{value}' for {name}"))
+    }
+    while let Some((name, tail)) = rest.split_first() {
+        let name = name.as_str();
+        if !["--sample", "--limit", "--scheme", "--reps", "--min-secs"].contains(&name) {
+            return Err(format!("unknown option {name}"));
+        }
+        let (value, tail) = tail
+            .split_first()
+            .ok_or_else(|| format!("{name} needs a value"))?;
+        match name {
+            "--sample" => opts.sample_pct = parse(name, value)?,
+            "--limit" => opts.limit = Some(parse(name, value)?),
+            "--scheme" => opts.only = Some(value.to_lowercase()),
+            "--reps" => opts.reps = parse(name, value)?,
+            _ => opts.min_secs = parse(name, value)?,
+        }
+        rest = tail;
+    }
+    Ok(opts)
+}
+
+/// The dictionary size limit to use for `scheme` when `--limit` is `limit`.
+/// ALM gets one interval less, so that a power of two does not cost its
+/// fixed-length codes an extra bit; 256 is the smallest limit there is.
+fn limit_for(scheme: Scheme, limit: usize) -> usize {
+    if scheme == Scheme::Alm && limit > 256 {
+        limit - 1
+    } else {
+        limit
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Options {
+        keys_file,
+        sample_pct,
+        limit,
+        only,
+        reps,
+        min_secs,
+    } = parse_args(&args).unwrap_or_else(|e| {
+        eprintln!("{e}\n{USAGE}");
+        std::process::exit(2);
+    });
+
+    let data = fs::read(&keys_file).expect("read keys file");
     let mut keys: Vec<&[u8]> = data
         .split(|&b| b == b'\n')
         .filter(|l| !l.is_empty())
@@ -86,7 +135,7 @@ fn main() {
     let samples: Vec<&[u8]> = keys.iter().step_by(stride).copied().collect();
     println!(
         "{}: {} keys, {:.1} bytes/key, {:.1} MB; dictionary from {} sampled keys ({}%)",
-        args[1],
+        keys_file,
         keys.len(),
         raw_bytes as f64 / keys.len() as f64,
         raw_bytes as f64 / 1e6,
@@ -109,7 +158,7 @@ fn main() {
         }
         let mut builder = Hope::builder(scheme);
         if let Some(l) = limit {
-            builder = builder.dict_size_limit(if scheme == Scheme::Alm { l - 1 } else { l });
+            builder = builder.dict_size_limit(limit_for(scheme, l));
         }
         let t = Instant::now();
         let hope = builder.build(&samples).expect("build");
@@ -179,5 +228,57 @@ fn main() {
             violations,
             nul_violations
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Options, String> {
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+        parse_args(&args)
+    }
+
+    #[test]
+    fn arguments() {
+        let defaults = parse("keys.txt").unwrap();
+        assert_eq!((defaults.reps, defaults.limit), (7, None));
+        assert_eq!(
+            parse("keys.txt --sample 10 --limit 256 --scheme ALM --reps 3 --min-secs 0.5"),
+            Ok(Options {
+                keys_file: "keys.txt".into(),
+                sample_pct: 10.0,
+                limit: Some(256),
+                only: Some("alm".into()),
+                reps: 3,
+                min_secs: 0.5,
+            })
+        );
+        // Nothing may be ignored silently.
+        for (line, error) in [
+            ("", "no keys file given"),
+            ("keys.txt --reps 3 --limit", "--limit needs a value"),
+            ("keys.txt --limit many", "bad value 'many' for --limit"),
+            ("keys.txt --size 3", "unknown option --size"),
+            ("keys.txt extra", "unknown option extra"),
+        ] {
+            assert_eq!(parse(line), Err(error.to_string()));
+        }
+    }
+
+    #[test]
+    fn every_valid_limit_builds() {
+        for limit in [256, 257, 4096] {
+            for scheme in Scheme::ALL {
+                let hope = Hope::builder(scheme)
+                    .dict_size_limit(limit_for(scheme, limit))
+                    .build(&["a sample", "another sample"]);
+                assert!(hope.is_ok(), "{scheme} with --limit {limit}");
+            }
+        }
+        // Limits below the minimum are still refused, not rounded up.
+        assert_eq!(limit_for(Scheme::Alm, 255), 255);
+        assert_eq!(limit_for(Scheme::Alm, 0), 0);
     }
 }

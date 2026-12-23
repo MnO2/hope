@@ -199,32 +199,58 @@ fn repeated_substrings(text: &[u8], lim: &[u8]) -> Vec<Candidate> {
     cands
 }
 
+/// When there is more sample text than may be analysed, longer keys are cut
+/// into pieces of this many bytes, so that one huge key is sampled like many
+/// ordinary ones instead of being taken whole or not at all.
+const PIECE_LEN: usize = 4096;
+
+/// The sample text the ALM statistics are computed from, at most `max_bytes`
+/// of it: everything if it fits, else every k-th piece of the keys.
+///
+/// Returns the text and, for every position, how far a substring starting
+/// there may extend (to the end of its piece, at most `max_len` bytes).
+fn sample_text<K: AsRef<[u8]>>(
+    samples: &[K],
+    max_bytes: usize,
+    max_len: usize,
+) -> (Vec<u8>, Vec<u8>) {
+    debug_assert!(max_len <= 255);
+    // Positions in the text are stored as `u32`.
+    let max_bytes = max_bytes.clamp(1, u32::MAX as usize - 1);
+    let total: usize = samples.iter().map(|k| k.as_ref().len()).sum();
+    let (stride, piece_len) = if total <= max_bytes {
+        (1, usize::MAX)
+    } else {
+        (total.div_ceil(max_bytes), PIECE_LEN)
+    };
+    let mut text: Vec<u8> = Vec::with_capacity(total.min(max_bytes));
+    let mut lim: Vec<u8> = Vec::with_capacity(total.min(max_bytes));
+    let pieces = samples.iter().flat_map(|k| k.as_ref().chunks(piece_len));
+    for piece in pieces.step_by(stride) {
+        // The sampled pieces may be longer than the average one.
+        let piece = &piece[..piece.len().min(max_bytes - text.len())];
+        if piece.is_empty() {
+            break;
+        }
+        text.extend_from_slice(piece);
+        lim.extend((0..piece.len()).map(|j| (piece.len() - j).min(max_len) as u8));
+    }
+    (text, lim)
+}
+
 /// ALM / ALM-Improved symbol selection: the repeated substrings (2 to
 /// `max_symbol_len` bytes) with the largest `length × frequency`, as many as
 /// fit in a dictionary of `limit` intervals.
 ///
-/// Statistics come from at most `max_stat_bytes` of sample text (every k-th
-/// key), which bounds the cost of the suffix sort.
+/// Statistics come from at most `max_stat_bytes` of sample text (see
+/// [`sample_text`]), which bounds the cost of the suffix sort.
 pub(crate) fn select_alm<K: AsRef<[u8]>>(
     samples: &[K],
     limit: usize,
     max_symbol_len: usize,
     max_stat_bytes: usize,
 ) -> Vec<Vec<u8>> {
-    let total: usize = samples.iter().map(|k| k.as_ref().len()).sum();
-    let stride = total / max_stat_bytes.max(1) + 1;
-    let max_len = max_symbol_len.clamp(2, 255);
-    let mut text: Vec<u8> = Vec::new();
-    // lim[p]: how far a substring starting at p may extend (key end or cap).
-    let mut lim: Vec<u8> = Vec::new();
-    for key in samples.iter().step_by(stride) {
-        let key = key.as_ref();
-        if text.len() + key.len() >= u32::MAX as usize {
-            break;
-        }
-        text.extend_from_slice(key);
-        lim.extend((0..key.len()).map(|j| (key.len() - j).min(max_len) as u8));
-    }
+    let (text, lim) = sample_text(samples, max_stat_bytes, max_symbol_len.clamp(2, 255));
     let cands = repeated_substrings(&text, &lim);
     let sym = |c: &Candidate| -> Vec<u8> { text[c.pos as usize..][..c.len as usize].to_vec() };
     let k = fit_prefix(cands.len(), limit, |i| sym(&cands[i]));
@@ -269,6 +295,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sample_text_keeps_everything_that_fits() {
+        let long = vec![b'x'; 3 * PIECE_LEN];
+        let samples: [&[u8]; 4] = [b"abcde", b"", b"fg", &long];
+        let all = samples.concat();
+        // Up to and including a budget of exactly the total length.
+        for budget in [all.len(), all.len() + 1, usize::MAX] {
+            let (text, lim) = sample_text(&samples, budget, 3);
+            assert_eq!(text, all);
+            assert_eq!(lim[..8], [3, 3, 3, 2, 1, 2, 1, 3]);
+            assert_eq!(lim[lim.len() - 3..], [3, 2, 1]);
+            assert_eq!(lim.len(), text.len());
+        }
+        let none: [&[u8]; 0] = [];
+        assert!(sample_text(&none, 100, 3).0.is_empty());
+    }
+
+    #[test]
+    fn sample_text_respects_the_budget() {
+        let huge = vec![b'h'; 1_000_000];
+        let small = vec![vec![b's'; 20]; 50_000];
+        let mut mixed = vec![huge.clone()];
+        mixed.extend(small.iter().cloned());
+        // Long and short keys in turn: every second key is far above average.
+        let uneven: Vec<Vec<u8>> = (0..2000)
+            .map(|i| vec![b'u'; if i % 2 == 0 { 1000 } else { 1 }])
+            .collect();
+        for (what, samples) in [
+            ("one huge key", &vec![huge]),
+            ("many small keys", &small),
+            ("huge and small", &mixed),
+            ("uneven", &uneven),
+        ] {
+            for budget in [0, 1, 1000, 65_536, 500_000] {
+                let (text, lim) = sample_text(samples, budget, 32);
+                assert!(text.len() <= budget.max(1), "{what}: {}", text.len());
+                assert!(text.len() >= budget / 3, "{what}: {}", text.len());
+                assert_eq!(text.len(), lim.len());
+                // No substring may run past the end of the text.
+                assert!(lim
+                    .iter()
+                    .enumerate()
+                    .all(|(p, &l)| l >= 1 && p + l as usize <= text.len()));
+            }
+        }
+        // The huge key does not crowd out the others, which are half the text.
+        let (text, _) = sample_text(&mixed, 100_000, 32);
+        let of_small = text.iter().filter(|&&b| b == b's').count();
+        assert!(of_small * 3 > text.len(), "{of_small} of {}", text.len());
     }
 
     #[test]
