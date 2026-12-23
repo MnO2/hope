@@ -56,8 +56,8 @@ pub(crate) struct Trie {
     /// `(idx << 1)` for a final answer, `(node << 1) | 1` for a node.
     root16: Box<[u32]>,
     single: [u32; 256],
-    nodes: Vec<Node>,
-    blob: Vec<u8>,
+    nodes: Box<[Node]>,
+    blob: Box<[u8]>,
 }
 
 impl Trie {
@@ -66,12 +66,9 @@ impl Trie {
     pub(crate) fn build(layout: &Layout) -> Trie {
         let n = layout.len();
         assert!(n < (1 << 30), "dictionary too large");
-        let mut t = Trie {
-            root16: vec![0u32; 1 << 16].into_boxed_slice(),
-            single: [0; 256],
-            nodes: Vec::new(),
-            blob: layout.blob.clone(),
-        };
+        let mut root16 = vec![0u32; 1 << 16].into_boxed_slice();
+        let mut single = [0u32; 256];
+        let mut nodes: Vec<Node> = Vec::new();
         let mut i = 0usize;
         for c0 in 0..256usize {
             while i < n && layout.boundary(i) < &[c0 as u8][..] {
@@ -81,7 +78,7 @@ impl Trie {
                 i < n && layout.boundary(i) == [c0 as u8],
                 "every one-byte string must be a boundary"
             );
-            t.single[c0] = i as u32;
+            single[c0] = i as u32;
             i += 1;
             for c1 in 0..256usize {
                 let pre = [c0 as u8, c1 as u8];
@@ -89,77 +86,26 @@ impl Trie {
                 while i < n && layout.boundary(i).starts_with(&pre) {
                     i += 1;
                 }
-                t.root16[(c0 << 8) | c1] = match i - lo {
+                root16[(c0 << 8) | c1] = match i - lo {
                     // Nothing starts this way: the answer is the boundary before.
                     0 => ((lo - 1) as u32) << 1,
                     1 if layout.boundary(lo).len() == 2 => (lo as u32) << 1,
                     _ => {
-                        let id = t.nodes.len();
-                        t.nodes.push(Node::default());
-                        t.fill_node(layout, id, lo, i, 2);
+                        let id = nodes.len();
+                        nodes.push(Node::default());
+                        fill_node(&mut nodes, layout, id, lo, i, 2);
                         ((id as u32) << 1) | 1
                     }
                 };
             }
         }
         debug_assert_eq!(i, n);
-        t
-    }
-
-    /// Fills node `id` for the boundaries `[lo, hi)`, which all have at least
-    /// `d` bytes and agree on them.
-    fn fill_node(&mut self, layout: &Layout, id: usize, lo: usize, hi: usize, d: usize) {
-        let first_b = layout.boundary(lo);
-        let last_b = layout.boundary(hi - 1);
-        // Sorted, so what the first and last share is shared by all.
-        let skip = first_b[d..]
-            .iter()
-            .zip(&last_b[d..])
-            .take_while(|(a, b)| a == b)
-            .count();
-        let d = d + skip;
-        let has_term = first_b.len() == d;
-        let first = lo + has_term as usize;
-        let mut node = Node {
-            skip: skip as u8,
-            skip_off: layout.offs[lo] + (d - skip) as u32,
-            eok: (first - 1) as u32,
-            pred: (lo - 1) as u32,
-            last: (hi - 1) as u32,
-            ..Node::default()
-        };
-
-        // Children: maximal runs of boundaries sharing the byte at depth `d`.
-        let mut groups: Vec<(usize, usize)> = Vec::new();
-        let mut dense = true;
-        let mut g = first;
-        while g < hi {
-            let c = layout.boundary(g)[d];
-            let mut e = g + 1;
-            while e < hi && layout.boundary(e)[d] == c {
-                e += 1;
-            }
-            node.bitmap[(c >> 6) as usize] |= 1u64 << (c & 63);
-            dense &= e - g == 1 && layout.boundary(g).len() == d + 1;
-            groups.push((g, e));
-            g = e;
-        }
-        let mut acc = 0u32;
-        for w in 0..4 {
-            node.cum[w] = acc as u8;
-            acc += node.bitmap[w].count_ones();
-        }
-        if dense {
-            node.dense = 1;
-            self.nodes[id] = node;
-        } else {
-            let base = self.nodes.len();
-            node.child_base = base as u32;
-            self.nodes[id] = node;
-            self.nodes.resize(base + groups.len(), Node::default());
-            for (r, &(s, e)) in groups.iter().enumerate() {
-                self.fill_node(layout, base + r, s, e, d + 1);
-            }
+        Trie {
+            root16,
+            single,
+            // Gives back the spare capacity, which can be as much as the nodes.
+            nodes: nodes.into_boxed_slice(),
+            blob: layout.blob.clone().into_boxed_slice(),
         }
     }
 
@@ -222,6 +168,63 @@ impl Trie {
             + core::mem::size_of_val(&self.single)
             + self.nodes.len() * core::mem::size_of::<Node>()
             + self.blob.len()
+    }
+}
+
+/// Fills node `id` for the boundaries `[lo, hi)`, which all have at least
+/// `d` bytes and agree on them.
+fn fill_node(nodes: &mut Vec<Node>, layout: &Layout, id: usize, lo: usize, hi: usize, d: usize) {
+    let first_b = layout.boundary(lo);
+    let last_b = layout.boundary(hi - 1);
+    // Sorted, so what the first and last share is shared by all.
+    let skip = first_b[d..]
+        .iter()
+        .zip(&last_b[d..])
+        .take_while(|(a, b)| a == b)
+        .count();
+    let d = d + skip;
+    let has_term = first_b.len() == d;
+    let first = lo + has_term as usize;
+    let mut node = Node {
+        skip: skip as u8,
+        skip_off: layout.offs[lo] + (d - skip) as u32,
+        eok: (first - 1) as u32,
+        pred: (lo - 1) as u32,
+        last: (hi - 1) as u32,
+        ..Node::default()
+    };
+
+    // Children: maximal runs of boundaries sharing the byte at depth `d`.
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut dense = true;
+    let mut g = first;
+    while g < hi {
+        let c = layout.boundary(g)[d];
+        let mut e = g + 1;
+        while e < hi && layout.boundary(e)[d] == c {
+            e += 1;
+        }
+        node.bitmap[(c >> 6) as usize] |= 1u64 << (c & 63);
+        dense &= e - g == 1 && layout.boundary(g).len() == d + 1;
+        groups.push((g, e));
+        g = e;
+    }
+    let mut acc = 0u32;
+    for w in 0..4 {
+        node.cum[w] = acc as u8;
+        acc += node.bitmap[w].count_ones();
+    }
+    if dense {
+        node.dense = 1;
+        nodes[id] = node;
+    } else {
+        let base = nodes.len();
+        node.child_base = base as u32;
+        nodes[id] = node;
+        nodes.resize(base + groups.len(), Node::default());
+        for (r, &(s, e)) in groups.iter().enumerate() {
+            fill_node(nodes, layout, base + r, s, e, d + 1);
+        }
     }
 }
 

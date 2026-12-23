@@ -180,6 +180,8 @@ impl Dictionary {
             layout.push(b, sym_len as u8);
             codes.push(code);
         }
+        layout.shrink_to_fit();
+        codes.shrink_to_fit();
         let dict = Dictionary { layout, codes };
         dict.validate()?;
         Ok(dict)

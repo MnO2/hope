@@ -230,15 +230,9 @@ impl HopeBuilder {
     /// A builder for `scheme` with default settings (at most 65 536 intervals
     /// for the variable-interval schemes).
     pub fn new(scheme: Scheme) -> HopeBuilder {
-        // ALM's fixed-length codes are 16 bits for up to 65 535 intervals.
-        let limit = if scheme == Scheme::Alm {
-            (1 << 16) - 1
-        } else {
-            1 << 16
-        };
         HopeBuilder {
             scheme,
-            limit,
+            limit: 1 << 16,
             max_symbol_len: 32,
             max_stat_bytes: 4 << 20,
         }
@@ -248,6 +242,12 @@ impl HopeBuilder {
     /// `Alm` and `AlmImproved`. Larger dictionaries compress better and encode
     /// a little slower. Ignored by `SingleChar` and `DoubleChar`, whose size is
     /// fixed. Must be within `256..=2^24`.
+    ///
+    /// The codes of `Alm` all have the same length, `k` bits for up to
+    /// `2^k - 1` intervals (the all-zero code is reserved), so for this scheme
+    /// one interval too many costs a bit in every code. A limit of `2^k` is
+    /// therefore taken as `2^k - 1`; a limit slightly above `2^k` can compress
+    /// worse than `2^k` does.
     pub fn dict_size_limit(mut self, limit: usize) -> HopeBuilder {
         self.limit = limit;
         self
@@ -278,19 +278,17 @@ impl HopeBuilder {
         if !(256..=MAX_DICT_SIZE).contains(&self.limit) {
             return Err(BuildError::SizeLimit { limit: self.limit });
         }
+        let limit = self.interval_budget();
         let (layout, counts, trie) = match self.scheme {
             Scheme::SingleChar => (Layout::single_char(), select::count_single(samples), None),
             Scheme::DoubleChar => (Layout::double_char(), select::count_double(samples), None),
             Scheme::ThreeGrams | Scheme::FourGrams | Scheme::Alm | Scheme::AlmImproved => {
                 let symbols = match self.scheme {
-                    Scheme::ThreeGrams => select::select_ngrams(samples, 3, self.limit),
-                    Scheme::FourGrams => select::select_ngrams(samples, 4, self.limit),
-                    _ => select::select_alm(
-                        samples,
-                        self.limit,
-                        self.max_symbol_len,
-                        self.max_stat_bytes,
-                    ),
+                    Scheme::ThreeGrams => select::select_ngrams(samples, 3, limit),
+                    Scheme::FourGrams => select::select_ngrams(samples, 4, limit),
+                    _ => {
+                        select::select_alm(samples, limit, self.max_symbol_len, self.max_stat_bytes)
+                    }
                 };
                 let layout = Layout::from_symbols(&symbols);
                 let trie = Trie::build(&layout);
@@ -307,6 +305,17 @@ impl HopeBuilder {
         // is only used if it satisfies the conditions the Lean proofs assume.
         dict.validate()?;
         Ok(Hope::assemble(dict, trie))
+    }
+
+    /// The number of intervals to aim for: the limit, less one where the last
+    /// interval would make every fixed-length code of `Alm` a bit longer. (The
+    /// 256 one-byte intervals are always there, so 256 cannot be lowered.)
+    fn interval_budget(&self) -> usize {
+        if self.scheme == Scheme::Alm && self.limit > 256 && self.limit.is_power_of_two() {
+            self.limit - 1
+        } else {
+            self.limit
+        }
     }
 }
 

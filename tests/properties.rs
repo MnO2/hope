@@ -391,6 +391,35 @@ fn builder_settings() {
 }
 
 #[test]
+fn alm_power_of_two_limit_does_not_cost_a_bit() {
+    // 2^k intervals would need fixed-length codes of k + 1 bits, because the
+    // all-zero code is reserved: one interval less saves a bit in every code.
+    let mut rng = Rng(16);
+    let samples: Vec<Vec<u8>> = (0..4000)
+        .map(|_| (0..12).map(|_| b'a' + rng.below(26) as u8).collect())
+        .collect();
+    for k in 9..=12 {
+        let limit = 1usize << k;
+        let hope = build(Scheme::Alm, limit, &samples);
+        let len = hope.dictionary().len();
+        assert!(
+            len > limit / 2,
+            "the samples must fill the dictionary: {len}"
+        );
+        assert_eq!(hope.dictionary().max_code_len(), k, "{len} intervals");
+        let one_less = build(Scheme::Alm, limit - 1, &samples);
+        assert_eq!(hope.dictionary(), one_less.dictionary());
+    }
+    // The smallest limit cannot be lowered: there are 256 one-byte intervals.
+    let smallest = build(Scheme::Alm, 256, &samples);
+    assert_eq!(smallest.dictionary().len(), 256);
+    // The default is a power of two as well.
+    let by_default = Hope::builder(Scheme::Alm).build(&samples).unwrap();
+    let explicit = build(Scheme::Alm, 65_536, &samples);
+    assert_eq!(by_default.dictionary(), explicit.dictionary());
+}
+
+#[test]
 fn max_encoded_len_does_not_wrap() {
     let samples = [b"abc"];
     let hope = Hope::builder(Scheme::SingleChar).build(&samples).unwrap();

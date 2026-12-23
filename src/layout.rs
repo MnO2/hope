@@ -43,6 +43,13 @@ impl Layout {
         self.sym_len.push(sym_len);
     }
 
+    /// Gives back spare capacity, for a layout whose size was not known ahead.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.blob.shrink_to_fit();
+        self.offs.shrink_to_fit();
+        self.sym_len.shrink_to_fit();
+    }
+
     /// Index of the interval containing `key` (which must not be empty): the
     /// last boundary that is `<= key`. Plain binary search; this is the
     /// reference the fast lookup structures are tested against.

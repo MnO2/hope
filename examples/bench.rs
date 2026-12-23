@@ -6,8 +6,8 @@
 //!     [--scheme NAME] [--reps N] [--min-secs S]
 //! ```
 //!
-//! The dictionary is built from a `PCT`% sample (default 1), then all keys
-//! are encoded in random order into a reused buffer. The reported time is the
+//! The dictionary is built from a `PCT`% sample (default 1), evenly spread
+//! over the shuffled keys, then all keys are encoded in random order into a reused buffer. The reported time is the
 //! fastest pass over the keys, out of at least `reps` passes (default 7) and
 //! at least `S` seconds (default 2) of measurement.
 
@@ -83,27 +83,50 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         let (value, tail) = tail
             .split_first()
             .ok_or_else(|| format!("{name} needs a value"))?;
-        match name {
-            "--sample" => opts.sample_pct = parse(name, value)?,
-            "--limit" => opts.limit = Some(parse(name, value)?),
-            "--scheme" => opts.only = Some(value.to_lowercase()),
-            "--reps" => opts.reps = parse(name, value)?,
-            _ => opts.min_secs = parse(name, value)?,
+        let in_range = match name {
+            "--sample" => {
+                opts.sample_pct = parse(name, value)?;
+                opts.sample_pct > 0.0 && opts.sample_pct <= 100.0
+            }
+            "--limit" => {
+                opts.limit = Some(parse(name, value)?);
+                true // the builder checks it
+            }
+            "--scheme" => {
+                let part = value.to_lowercase();
+                let known = Scheme::ALL.iter().any(|&s| is_selected(s, &part));
+                opts.only = Some(part);
+                known
+            }
+            "--reps" => {
+                opts.reps = parse(name, value)?;
+                opts.reps >= 1
+            }
+            _ => {
+                opts.min_secs = parse(name, value)?;
+                opts.min_secs >= 0.0 && opts.min_secs.is_finite()
+            }
+        };
+        if !in_range {
+            return Err(format!("bad value '{value}' for {name}"));
         }
         rest = tail;
     }
     Ok(opts)
 }
 
-/// The dictionary size limit to use for `scheme` when `--limit` is `limit`.
-/// ALM gets one interval less, so that a power of two does not cost its
-/// fixed-length codes an extra bit; 256 is the smallest limit there is.
-fn limit_for(scheme: Scheme, limit: usize) -> usize {
-    if scheme == Scheme::Alm && limit > 256 {
-        limit - 1
-    } else {
-        limit
-    }
+/// Whether `--scheme part` (in lower case) asks for `scheme`.
+fn is_selected(scheme: Scheme, part: &str) -> bool {
+    scheme.name().to_lowercase().contains(part)
+}
+
+/// Positions of a `pct`% sample of `n` keys, evenly spread. The C++ driver has
+/// the same function: both programs must sample the same keys.
+fn sample_positions(n: usize, pct: f64) -> impl Iterator<Item = usize> {
+    // `pct` is at most 100, so no position comes twice.
+    (0..n)
+        .map(move |i| (i as f64 * 100.0 / pct) as usize)
+        .take_while(move |&p| p < n)
 }
 
 fn main() {
@@ -125,14 +148,19 @@ fn main() {
         .split(|&b| b == b'\n')
         .filter(|l| !l.is_empty())
         .collect();
+    if keys.is_empty() {
+        eprintln!("{keys_file}: no keys");
+        std::process::exit(1);
+    }
     // Random order: sorted input would flatter the branch predictor and caches.
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     for i in (1..keys.len()).rev() {
         keys.swap(i, (rng.next() % (i as u64 + 1)) as usize);
     }
     let raw_bytes: usize = keys.iter().map(|k| k.len()).sum();
-    let stride = ((100.0 / sample_pct).round() as usize).max(1);
-    let samples: Vec<&[u8]> = keys.iter().step_by(stride).copied().collect();
+    let samples: Vec<&[u8]> = sample_positions(keys.len(), sample_pct)
+        .map(|p| keys[p])
+        .collect();
     println!(
         "{}: {} keys, {:.1} bytes/key, {:.1} MB; dictionary from {} sampled keys ({}%)",
         keys_file,
@@ -152,13 +180,13 @@ fn main() {
 
     for scheme in Scheme::ALL {
         if let Some(name) = &only {
-            if !scheme.name().to_lowercase().contains(name.as_str()) {
+            if !is_selected(scheme, name) {
                 continue;
             }
         }
         let mut builder = Hope::builder(scheme);
         if let Some(l) = limit {
-            builder = builder.dict_size_limit(limit_for(scheme, l));
+            builder = builder.dict_size_limit(l);
         }
         let t = Instant::now();
         let hope = builder.build(&samples).expect("build");
@@ -262,8 +290,42 @@ mod tests {
             ("keys.txt --limit many", "bad value 'many' for --limit"),
             ("keys.txt --size 3", "unknown option --size"),
             ("keys.txt extra", "unknown option extra"),
+            (
+                "keys.txt --scheme 5-grams",
+                "bad value '5-grams' for --scheme",
+            ),
+            ("keys.txt --sample 0", "bad value '0' for --sample"),
+            ("keys.txt --sample -5", "bad value '-5' for --sample"),
+            ("keys.txt --sample 101", "bad value '101' for --sample"),
+            ("keys.txt --sample nan", "bad value 'nan' for --sample"),
+            ("keys.txt --reps 0", "bad value '0' for --reps"),
+            ("keys.txt --min-secs -1", "bad value '-1' for --min-secs"),
+            ("keys.txt --min-secs inf", "bad value 'inf' for --min-secs"),
         ] {
             assert_eq!(parse(line), Err(error.to_string()));
+        }
+    }
+
+    #[test]
+    fn sample_size_is_as_asked() {
+        let positions = |n, pct| sample_positions(n, pct).collect::<Vec<_>>();
+        for (pct, expected) in [
+            (0.01, 1),
+            (1.0, 50),
+            (3.0, 150),
+            (40.0, 2000),
+            (70.0, 3500),
+            (99.0, 4950),
+            (100.0, 5000),
+        ] {
+            let p = positions(5000, pct);
+            assert_eq!(p.len(), expected, "{pct}%");
+            assert!(p.windows(2).all(|w| w[0] < w[1]), "{pct}%: a key twice");
+        }
+        // Every k-th key where that is exact, as in the published results.
+        for (pct, k) in [(1.0, 100), (10.0, 10), (20.0, 5), (50.0, 2)] {
+            let every_kth: Vec<usize> = (0..144_029).step_by(k).collect();
+            assert_eq!(positions(144_029, pct), every_kth, "{pct}%");
         }
     }
 
@@ -272,13 +334,10 @@ mod tests {
         for limit in [256, 257, 4096] {
             for scheme in Scheme::ALL {
                 let hope = Hope::builder(scheme)
-                    .dict_size_limit(limit_for(scheme, limit))
+                    .dict_size_limit(limit)
                     .build(&["a sample", "another sample"]);
                 assert!(hope.is_ok(), "{scheme} with --limit {limit}");
             }
         }
-        // Limits below the minimum are still refused, not rounded up.
-        assert_eq!(limit_for(Scheme::Alm, 255), 255);
-        assert_eq!(limit_for(Scheme::Alm, 0), 0);
     }
 }

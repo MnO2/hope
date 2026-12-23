@@ -13,10 +13,11 @@ What differs is the format of saved dictionaries.
 - Dictionaries saved by 0.1.0 load as before and produce the same encodings.
   They have no checksum; to add one, load them and save them again.
 - Keep using the saved dictionary for data that is already encoded. A dictionary
-  built again from the same keys is the same as with 0.1.0, except that `Alm`
-  and `AlmImproved` may choose other symbols once the sample text reaches
-  `alm_stat_bytes` (4 MiB by default). Encodings made with different
-  dictionaries cannot be compared with each other.
+  built again from the same keys is the same as with 0.1.0, with two exceptions:
+  `Alm` and `AlmImproved` may choose other symbols once the sample text reaches
+  `alm_stat_bytes` (4 MiB by default), and `Alm` has one interval less if
+  `dict_size_limit` was set to a power of two and reached. Encodings made with
+  different dictionaries cannot be compared with each other.
 
 ### Changed
 
@@ -41,8 +42,18 @@ What differs is the format of saved dictionaries.
   enforced the limit.
 - `HopeBuilder::alm_stat_bytes` could be exceeded, by far if some keys were very
   long, which made the build slow. It is now an upper bound.
-- The `bench` example panicked on `--limit 256` with the ALM schemes and ignored
-  a trailing option without a value.
+- `Alm` with a `dict_size_limit` of 2ᵏ could end up with 2ᵏ intervals, which made
+  every code a bit longer and the encoded keys larger than with a limit of
+  2ᵏ − 1 (by 9% on one of the benchmark datasets at 65,536). The builder now
+  stops one interval short; the default already did.
+- `memory_usage` and `encoder_memory_usage` left out spare capacity that the
+  encoder kept: an ALM dictionary could hold 31% more than `memory_usage`
+  reported. The spare capacity is now released.
+- The `bench` example panicked on `--limit 256` with the ALM schemes. It ignored
+  a trailing option without a value, unknown scheme names and values out of
+  range, and `--sample` only came near the percentage asked for unless that
+  divided 100. The C++ benchmark driver had the same problems with its arguments
+  and crashed on a file without keys.
 
 ### Proofs and checks
 

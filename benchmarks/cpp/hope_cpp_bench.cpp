@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -41,12 +42,30 @@ static double now() {
 
 static const char *kNames[7] = {"", "Single-Char", "Double-Char", "3-Grams", "4-Grams", "ALM", "ALM-Improved"};
 
+[[noreturn]] static void usage_error(const std::string &message) {
+  fprintf(stderr, "%s\nusage: hope_cpp_bench <keys-file> [--sample PCT] [--limit N] [--reps N] [--min-secs S] "
+                  "[--scheme 1..6] [--alm-w W] [--no-decode] [--tune]\n", message.c_str());
+  exit(2);
+}
+
+// The value of option `name` as a number within [lo, hi]; anything else,
+// including NaN and trailing characters, ends the program.
+static double number(const std::string &name, const char *value, double lo, double hi) {
+  char *end;
+  double x = strtod(value, &end);
+  if (end == value || *end != '\0' || !(x >= lo && x <= hi))
+    usage_error("bad value '" + std::string(value) + "' for " + name);
+  return x;
+}
+
+static int64_t integer(const std::string &name, const char *value, int64_t lo, int64_t hi) {
+  double x = number(name, value, (double)lo, (double)hi);
+  if (x != std::floor(x)) usage_error("bad value '" + std::string(value) + "' for " + name);
+  return (int64_t)x;
+}
+
 int main(int argc, char **argv) {
-  if (argc < 2) {
-    fprintf(stderr, "usage: hope_cpp_bench <keys-file> [--sample PCT] [--limit N] [--reps N] [--min-secs S] "
-                    "[--scheme 1..6] [--alm-w W] [--no-decode] [--tune]\n");
-    return 2;
-  }
+  if (argc < 2) usage_error("no keys file given");
   double sample_pct = 1.0;
   int64_t limit = 65536;
   int reps = 7;
@@ -61,13 +80,21 @@ int main(int argc, char **argv) {
       do_decode = false;
     } else if (a == "--tune") {
       tune = true;
-    } else if (i + 1 < argc) {
-      if (a == "--sample") sample_pct = atof(argv[++i]);
-      else if (a == "--limit") limit = atoll(argv[++i]);
-      else if (a == "--reps") reps = atoi(argv[++i]);
-      else if (a == "--min-secs") min_secs = atof(argv[++i]);
-      else if (a == "--scheme") only = atoi(argv[++i]);
-      else if (a == "--alm-w") alm_w = atoi(argv[++i]);
+    } else if (a != "--sample" && a != "--limit" && a != "--reps" && a != "--min-secs" && a != "--scheme" &&
+               a != "--alm-w") {
+      usage_error("unknown option " + a);
+    } else if (i + 1 == argc) {
+      usage_error(a + " needs a value");
+    } else {
+      const char *value = argv[++i];
+      if (a == "--sample") {
+        sample_pct = number(a, value, 0, 100);
+        if (sample_pct == 0) usage_error("bad value '" + std::string(value) + "' for " + a);
+      } else if (a == "--limit") limit = integer(a, value, 256, 1 << 24);
+      else if (a == "--reps") reps = (int)integer(a, value, 1, 1 << 30);
+      else if (a == "--min-secs") min_secs = number(a, value, 0, 1e9);
+      else if (a == "--scheme") only = (int)integer(a, value, 1, 6);
+      else alm_w = (int)integer(a, value, 1, 1 << 30);
     }
   }
 
@@ -84,6 +111,10 @@ int main(int argc, char **argv) {
     if (end > start) keys.emplace_back(data, start, end - start);
     start = end + 1;
   }
+  if (keys.empty()) {
+    fprintf(stderr, "%s: no keys\n", argv[1]);
+    return 1;
+  }
   // Same Fisher-Yates shuffle and seed as bench.rs.
   Rng rng{0x123456789ABCDEF1ull};
   for (size_t i = keys.size() - 1; i >= 1; i--) {
@@ -91,9 +122,13 @@ int main(int argc, char **argv) {
   }
   int64_t raw_bytes = 0;
   for (auto &k : keys) raw_bytes += k.size();
-  size_t stride = std::max<size_t>(1, (size_t)(100.0 / sample_pct + 0.5));
+  // Same positions as `sample_positions` in bench.rs.
   std::vector<std::string> samples;
-  for (size_t i = 0; i < keys.size(); i += stride) samples.push_back(keys[i]);
+  for (size_t i = 0; i < keys.size(); i++) {
+    size_t p = (size_t)((double)i * 100.0 / sample_pct);
+    if (p >= keys.size()) break;
+    samples.push_back(keys[p]);
+  }
 
   // Sorted distinct keys, for the order check.
   std::vector<std::string> sorted = keys;
